@@ -125,7 +125,7 @@ struct SetupManagedAppWindowScene: Scene {
     let content: AnyView
 
     var body: some Scene {
-        Window(String(localized: "TypeWhisper Setup"), id: "setup") {
+        Window(String(localized: "Koe-Kaku Setup"), id: "setup") {
             content
                 .disablesManagedAppWindowRestoration()
         }
@@ -314,7 +314,7 @@ private struct MenuBarExtraLabel: View {
     @StateObject private var icon = MenuBarIconModel()
 
     private var title: String {
-        AppConstants.isDevelopment ? "TypeWhisper Dev" : "TypeWhisper"
+        AppConstants.isDevelopment ? "Koe-Kaku Dev" : "Koe-Kaku"
     }
 
     private var isRecordingActive: Bool {
@@ -489,7 +489,7 @@ struct TypeWhisperApp<WindowConfiguration: ManagedAppWindowSceneConfiguration>: 
             // The standard About panel shows only the marketing version, which Daily and
             // Release Candidate builds share with the stable release; add their channel.
             CommandGroup(replacing: .appInfo) {
-                Button(String(localized: "About TypeWhisper")) {
+                Button(String(localized: "About Koe-Kaku")) {
                     NSApp.orderFrontStandardAboutPanel(options: [
                         .applicationVersion: AppConstants.aboutPanelApplicationVersion()
                     ])
@@ -1545,7 +1545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let title = window.title
         return title == String(localized: "Settings")
-            || title == String(localized: "TypeWhisper Setup")
+            || title == String(localized: "Koe-Kaku Setup")
             || title == String(localized: "History")
             || title == String(localized: "Error Log")
     }

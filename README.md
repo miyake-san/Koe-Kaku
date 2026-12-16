@@ -1,4 +1,6 @@
-# TypeWhisper for Mac
+# Koe-Kaku for Mac
+
+> **Attribution:** Koe-Kaku is an independent fork of [TypeWhisper](https://github.com/TypeWhisper/typewhisper-mac) for macOS, maintained on the `custom` branch under GPL-3.0 while keeping `main` synced with `upstream/main`.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B-black.svg)](https://www.apple.com/macos/)
@@ -1090,4 +1092,4 @@ TypeWhisper/
 
 ## License
 
-GPLv3 - see [LICENSE](LICENSE) for details. Commercial licensing available - see [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
+GPLv3 - see [LICENSE](LICENSE) for details. Koe-Kaku is a fork of TypeWhisper; original copyright and trademark policies remain in [LICENSE](LICENSE) and [TRADEMARK.md](TRADEMARK.md).

@@ -40,7 +40,7 @@ struct AboutSettingsView: View {
                         // Decorative: the app name follows right below.
                         .accessibilityHidden(true)
 
-                    Text("TypeWhisper")
+                    Text("Koe-Kaku")
                         .font(.title)
                         .fontWeight(.semibold)
                         .accessibilityAddTraits(.isHeader)
@@ -102,7 +102,7 @@ struct AboutSettingsView: View {
                 if let checkRefusal {
                     ManagedByOrganizationLabel(text: checkRefusal)
                 } else if let version = updateCoordinator.announcedVersion {
-                    ManagedByOrganizationLabel(text: String(localized: "TypeWhisper \(version) is available."))
+                    ManagedByOrganizationLabel(text: String(localized: "Koe-Kaku \(version) is available."))
                 }
 
                 HStack {
@@ -141,6 +141,10 @@ struct AboutSettingsView: View {
 
                 Section {
                 VStack(spacing: 4) {
+                    Text(String(localized: "Fork of TypeWhisper"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
                     Text(String(localized: "\u{00A9} 2024-2026 TypeWhisper Contributors"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -170,7 +174,7 @@ private struct WhatsNewButton: View {
     @ObservedObject var coordinator: WhatsNewCoordinator
 
     var body: some View {
-        Button("New in TypeWhisper") {
+        Button("New in Koe-Kaku") {
             NotificationCenter.default.post(name: .whatsNewRequested, object: nil)
         }
         .disabled(coordinator.operationInProgress)
