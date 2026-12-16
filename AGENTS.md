@@ -1,3 +1,19 @@
+## Koe-Kaku Fork & Upstream Sync Guidelines
+
+`main` must remain an untouched mirror of `upstream/main`. All fork-specific changes live on the `custom` branch.
+
+### Minimize Conflict Surface
+
+- **Isolate signing and Bundle ID in `CodeSigning.local.xcconfig`** (already ignored by `.gitignore`). Never commit personal `DEVELOPMENT_TEAM`, `CODE_SIGN_IDENTITY`, or machine-specific signing overrides to `project.pbxproj` or `CodeSigning.xcconfig`.
+- **Implement new functionality as plugins using `TypeWhisperPluginSDK`** (for example, custom harness integrations or post-processing pipelines) instead of editing core application files under `TypeWhisper/`.
+- **Keep rebranding grouped in 1 clean commit at the start of `custom`** (app name, icon/assets, bundle metadata). Keeping all branding changes in a single base commit makes resolving future rebase conflicts in `Info.plist` or `project.pbxproj` trivial.
+
+### Local Development Builds (Slimmed)
+
+- The Mac App Store edition lives in a separate generated project (`TypeWhisperAppStore.xcodeproj`) and is not built by `TypeWhisper.xcodeproj`.
+- Use the shared `Koe-Kaku-Local` scheme (`TypeWhisper.xcodeproj/xcshareddata/xcschemes/Koe-Kaku-Local.xcscheme`) for day-to-day local app builds without running tests or App Store targets.
+- Set `TYPEWHISPER_ICLOUD_ENABLED = NO` in `CodeSigning.local.xcconfig` to disable iCloud bridge usage locally; `TypeWhisperICloudBridge` and `TypeWhisperSafariExtension` are not required for local dictation development (keep their target definitions untouched in `project.pbxproj` to avoid upstream merge conflicts, and use the `TypeWhisper` scheme when running the full upstream test suite).
+
 ## Pull Requests
 
 Start every pull request title with its category in parentheses, followed by the usual sentence-style title:
