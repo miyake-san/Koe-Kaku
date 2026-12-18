@@ -1,4 +1,5 @@
 ---
+description: Rules for plugins, TypeWhisperPluginSDK host compatibility, dependency pins, and registry metadata.
 paths:
   - "Plugins/**/*"
   - "TypeWhisperPluginSDK/**/*"

@@ -22,9 +22,9 @@ class ConfigTests(unittest.TestCase):
     def test_load_config_merges_local_stages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            claude_dir = root / ".claude"
-            claude_dir.mkdir(parents=True)
-            (claude_dir / "github-project.json").write_text(
+            agents_dir = root / ".agents"
+            agents_dir.mkdir(parents=True)
+            (agents_dir / "github-project.json").write_text(
                 json.dumps(
                     {
                         "owner": "miyake-san",
@@ -40,7 +40,7 @@ class ConfigTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            (claude_dir / "github-project.local.json").write_text(
+            (agents_dir / "github-project.local.json").write_text(
                 json.dumps(
                     {
                         "project_number": 7,
@@ -56,12 +56,49 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg["stages"]["research"], "In Progress")
             self.assertEqual(cfg["stages"]["in_progress"], "In Progress")
 
+    def test_load_config_legacy_fallback_and_agents_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            claude_dir = root / ".claude"
+            claude_dir.mkdir(parents=True)
+            (claude_dir / "github-project.json").write_text(
+                json.dumps(
+                    {
+                        "owner": "legacy-owner",
+                        "repo": "miyake-san/Koe-Kaku",
+                        "project_number": 3,
+                        "status_field": "Status",
+                        "stages": {
+                            "backlog": "Todo",
+                            "research": "Research",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (claude_dir / "github-project.local.json").write_text(
+                json.dumps({"project_number": 4, "stages": {"research": "Discovery"}}),
+                encoding="utf-8",
+            )
+            agents_dir = root / ".agents"
+            agents_dir.mkdir(parents=True)
+            (agents_dir / "github-project.local.json").write_text(
+                json.dumps({"project_number": 8, "stages": {"research": "In Progress"}}),
+                encoding="utf-8",
+            )
+
+            cfg = gp.load_config(root)
+            self.assertEqual(cfg["owner"], "legacy-owner")
+            self.assertEqual(cfg["project_number"], 8)
+            self.assertEqual(cfg["stages"]["backlog"], "Todo")
+            self.assertEqual(cfg["stages"]["research"], "In Progress")
+
     def test_require_configured_project_raises_when_null(self) -> None:
         with self.assertRaises(gp.GhError) as ctx:
             gp.require_configured_project(
                 {"owner": "miyake-san", "repo": "miyake-san/Koe-Kaku", "project_number": None}
             )
-        self.assertIn("/rpi-setup", str(ctx.exception))
+        self.assertIn("rpi-setup", str(ctx.exception))
 
 
 class StageAndItemTests(unittest.TestCase):
@@ -214,9 +251,9 @@ class TaskChecklistTests(unittest.TestCase):
 
 class MockedCommandTests(unittest.TestCase):
     def _write_base_config(self, root: Path, project_number: int | None = 5) -> None:
-        claude_dir = root / ".claude"
-        claude_dir.mkdir(parents=True, exist_ok=True)
-        (claude_dir / "github-project.json").write_text(
+        agents_dir = root / ".agents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        (agents_dir / "github-project.json").write_text(
             json.dumps(
                 {
                     "owner": "miyake-san",
@@ -318,7 +355,7 @@ class MockedCommandTests(unittest.TestCase):
                 res = gp.cmd_setup(ns, root)
 
             self.assertEqual(res["config"]["project_number"], 9)
-            self.assertTrue((root / ".claude/github-project.local.json").exists())
+            self.assertTrue((root / ".agents/github-project.local.json").exists())
             self.assertTrue(any(c[:2] == ["project", "link"] for c in calls))
 
     def test_cmd_move_existing_and_autoadd_and_unknown_status(self) -> None:

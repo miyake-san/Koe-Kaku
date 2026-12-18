@@ -14,8 +14,10 @@ from typing import Any
 
 TASK_START = "<!-- rpi-tasks:start -->"
 TASK_END = "<!-- rpi-tasks:end -->"
-DEFAULT_CONFIG_PATH = Path(".claude/github-project.json")
-LOCAL_CONFIG_PATH = Path(".claude/github-project.local.json")
+DEFAULT_CONFIG_PATH = Path(".agents/github-project.json")
+LOCAL_CONFIG_PATH = Path(".agents/github-project.local.json")
+LEGACY_CONFIG_PATH = Path(".claude/github-project.json")
+LEGACY_LOCAL_CONFIG_PATH = Path(".claude/github-project.local.json")
 
 STAGE_FALLBACKS: dict[str, list[str]] = {
     "backlog": ["Backlog", "Todo", "To Do", "Ready"],
@@ -37,36 +39,49 @@ class GhError(RuntimeError):
 
 
 def find_repo_root(start: Path | None = None) -> Path:
-    """Locate the repository root containing .claude/github-project.json or .git."""
+    """Locate the repository root containing .agents/github-project.json, legacy config, or .git."""
     origin = (start or Path.cwd()).resolve()
     for candidate in (origin, *origin.parents):
-        if (candidate / DEFAULT_CONFIG_PATH).exists() or (candidate / ".git").exists():
+        if (
+            (candidate / DEFAULT_CONFIG_PATH).exists()
+            or (candidate / LEGACY_CONFIG_PATH).exists()
+            or (candidate / ".git").exists()
+        ):
             return candidate
     return Path(__file__).resolve().parents[4]
+
+
+def _merge_config_file(config: dict[str, Any], path: Path) -> None:
+    if not path.exists():
+        return
+    with path.open("r", encoding="utf-8") as fh:
+        override: dict[str, Any] = json.load(fh)
+    base_stages = dict(config.get("stages") or {})
+    override_stages = override.get("stages")
+    for key, value in override.items():
+        if key == "stages" and isinstance(value, dict):
+            base_stages.update(value)
+        else:
+            config[key] = value
+    if isinstance(override_stages, dict) or base_stages:
+        config["stages"] = base_stages
 
 
 def load_config(repo_root: Path) -> dict[str, Any]:
     """Load base GitHub Project config and deep-merge local overrides if present."""
     base_path = repo_root / DEFAULT_CONFIG_PATH
     if not base_path.exists():
-        raise GhError(f"Missing config file: {base_path}")
+        legacy_path = repo_root / LEGACY_CONFIG_PATH
+        if legacy_path.exists():
+            base_path = legacy_path
+        else:
+            raise GhError(f"Missing config file: {base_path}")
 
     with base_path.open("r", encoding="utf-8") as fh:
         config: dict[str, Any] = json.load(fh)
 
-    local_path = repo_root / LOCAL_CONFIG_PATH
-    if local_path.exists():
-        with local_path.open("r", encoding="utf-8") as fh:
-            local_cfg: dict[str, Any] = json.load(fh)
-        base_stages = dict(config.get("stages") or {})
-        local_stages = local_cfg.get("stages")
-        for key, value in local_cfg.items():
-            if key == "stages" and isinstance(value, dict):
-                base_stages.update(value)
-            else:
-                config[key] = value
-        if isinstance(local_stages, dict) or base_stages:
-            config["stages"] = base_stages
+    _merge_config_file(config, repo_root / LEGACY_LOCAL_CONFIG_PATH)
+    _merge_config_file(config, repo_root / LOCAL_CONFIG_PATH)
 
     return config
 
@@ -85,7 +100,7 @@ def require_repo(config: dict[str, Any]) -> str:
     """Validate and return configured owner/repo string."""
     repo = config.get("repo")
     if not isinstance(repo, str) or not repo.strip() or "/" not in repo:
-        raise GhError("Missing or invalid 'repo' in .claude/github-project.json.")
+        raise GhError("Missing or invalid 'repo' in .agents/github-project.json.")
     return repo.strip()
 
 
@@ -95,11 +110,11 @@ def require_configured_project(config: dict[str, Any]) -> tuple[str, str, int]:
     repo = require_repo(config)
     project_number = config.get("project_number")
     if not isinstance(owner, str) or not owner.strip():
-        raise GhError("Missing 'owner' in .claude/github-project.json. Run /rpi-setup.")
+        raise GhError("Missing 'owner' in .agents/github-project.json. Run rpi-setup.")
     if isinstance(project_number, bool) or not isinstance(project_number, int) or project_number <= 0:
         raise GhError(
             "GitHub Project is not configured yet (project_number is null). "
-            "Run /rpi-setup or `gh_project.py setup --project <number>` first."
+            "Run rpi-setup or `gh_project.py setup --project <number>` first."
         )
     return owner.strip(), repo, project_number
 
@@ -849,7 +864,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument(
         "--local",
         action="store_true",
-        help="Save to gitignored .claude/github-project.local.json.",
+        help="Save to gitignored .agents/github-project.local.json.",
     )
     p_setup.set_defaults(handler=cmd_setup)
 

@@ -1,20 +1,26 @@
 ---
-description: Run RPI Phase 2 (Plan) for a researched GitHub Issue, syncing tasks to the Issue body and moving the card to planned.
+name: rpi-plan
+description: >-
+  Run RPI Phase 2 (Plan) for a researched GitHub Issue, writing a phased
+  plan.md, syncing the phase checklist into the Issue body, commenting on the
+  issue, and moving the board card to planned.
 argument-hint: "<issue-number>"
 ---
 
-Execute **Phase 2: Plan** of the RPI workflow for issue `$ARGUMENTS`. Do **not** implement code during this phase.
+# RPI Phase 2: Plan
+
+Execute **Phase 2: Plan** of the RPI workflow for the issue specified in `$ARGUMENTS` (or the user's natural-language request). Do **not** implement source code during this phase.
 
 ## Steps
 
 1. **Load research and current issue state:**
-   - Parse `<issue_number>` from `$ARGUMENTS` (strip leading `#` if present).
+   - Extract `<issue_number>` (strip leading `#` if present).
    - Fetch the latest issue context and comments:
      ```bash
-     python3 .claude/skills/github-projects/scripts/gh_project.py fetch <issue_number>
+     python3 .agents/skills/github-projects/scripts/gh_project.py fetch <issue_number>
      ```
    - Locate `.rpi/<issue_number>-*/research.md` and read it completely.
-   - **Gate check:** If `research.md` is missing, stop and tell the user to run `/rpi-research <issue_number>` first. If its verdict is `NO-GO`, stop unless the user explicitly instructed to override it.
+   - **Gate check:** If `research.md` is missing, stop and tell the user to run `rpi-research` for `<issue_number>` first. If its verdict is `NO-GO`, stop unless the user explicitly instructed to override it.
 
 2. **Draft `.rpi/<issue_number>-<slug>/plan.md`:**
    Include:
@@ -31,19 +37,19 @@ Execute **Phase 2: Plan** of the RPI workflow for issue `$ARGUMENTS`. Do **not**
    - Write one concise task per phase into `.rpi/<issue_number>-<slug>/tasks.txt` (e.g., `Phase 1: ...`, `Phase 2: ...`, `Phase 3: Verify & regression tests`).
    - Update the managed checklist in the Issue body:
      ```bash
-     python3 .claude/skills/github-projects/scripts/gh_project.py tasks-set <issue_number> --file .rpi/<issue_number>-<slug>/tasks.txt
+     python3 .agents/skills/github-projects/scripts/gh_project.py tasks-set <issue_number> --file .rpi/<issue_number>-<slug>/tasks.txt
      ```
 
 4. **Comment and move board card:**
    - Write `.rpi/<issue_number>-<slug>/plan-comment.md` summarizing the phases and verification commands, then post:
      ```bash
-     python3 .claude/skills/github-projects/scripts/gh_project.py comment <issue_number> --body-file .rpi/<issue_number>-<slug>/plan-comment.md
+     python3 .agents/skills/github-projects/scripts/gh_project.py comment <issue_number> --body-file .rpi/<issue_number>-<slug>/plan-comment.md
      ```
    - Move the card to `planned`:
      ```bash
-     python3 .claude/skills/github-projects/scripts/gh_project.py move <issue_number> --stage planned
+     python3 .agents/skills/github-projects/scripts/gh_project.py move <issue_number> --stage planned
      ```
 
 5. **Approval Gate (Stop here):**
    - Present the plan path, synced checklist tasks, and board status to the user.
-   - Recommend reviewing the plan and running `/clear` followed by `/rpi-implement <issue_number>`.
+   - Recommend reviewing the plan and starting a fresh context/session (e.g., `/clear`, `/compact`, or a new session) before running `rpi-implement` for `<issue_number>`.

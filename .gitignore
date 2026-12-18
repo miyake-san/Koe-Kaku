@@ -37,11 +37,11 @@ fastlane/screenshots/
 .github/pr-assets/
 fastlane/test_output/
 
-# Claude Code
+# Agent workflows (.agents/ and .claude/ shared configs are tracked)
+.agents/github-project.local.json
 .claude/settings.local.json
 .claude/github-project.local.json
 .rpi/
-.agents/
 .skills/
 
 # Code signing config (developer-specific)

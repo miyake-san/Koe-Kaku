@@ -37,3 +37,10 @@ When a change shows in motion (a flow, an animation, live updates, text inserted
 - `APPSTORE` code must keep the direct-distribution app unchanged; verify both builds when touching shared files.
 - Build and launch the sandboxed edition with `scripts/appstore/build-dev.sh --run`; run `scripts/appstore/release-audit.sh` before App Store releases.
 - See `docs/appstore/README.md` for decisions, the bundled plugin list and the release workflow.
+
+## RPI + GitHub Projects Workflow
+
+- Portable Agent Skills live in `.agents/skills/` (`rpi-setup`, `rpi-research`, `rpi-plan`, `rpi-implement`, `rpi-ship`, and `github-projects`) and are usable across Antigravity (Agy), Claude Code, Codex, Cursor, Gemini CLI, and other compatible harnesses.
+- Path-scoped domain rules live in `.agents/rules/` (`appstore.md`, `plugins.md`, `audio-concurrency.md`), and the code review checklist lives in `REVIEW.md`.
+- GitHub Project v2 board settings live in `.agents/github-project.json` (with gitignored local overrides in `.agents/github-project.local.json`), while intermediate RPI artifacts live in `.rpi/` (gitignored) and durable summaries/checklists are posted to GitHub Issues via `.agents/skills/github-projects/scripts/gh_project.py`.
+- Key verification commands: `bash scripts/pr-preflight.sh`, `bash scripts/ci-checks.sh`, `swift test --package-path TypeWhisperPluginSDK`, and `scripts/appstore/build-dev.sh --run`.

@@ -1,4 +1,5 @@
 ---
+description: Guardrails for Mac App Store edition parity, sandboxed builds, and version sync.
 paths:
   - "AppStore/**/*"
   - "appstore-project.yml"

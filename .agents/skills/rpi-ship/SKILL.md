@@ -1,24 +1,31 @@
 ---
-description: Run RPI Phase 4 (Ship): independent REVIEW.md review, preflight checks, PR creation per AGENTS.md, and board move to in_review.
+name: rpi-ship
+description: >-
+  Run RPI Phase 4 (Ship): run an independent REVIEW.md and AGENTS.md audit,
+  execute PR preflight checks, open or update the PR with required evidence,
+  and move the GitHub Project card to in_review.
 argument-hint: "<issue-number>"
 ---
 
-Execute **Phase 4: Ship** of the RPI workflow for issue `$ARGUMENTS`.
+# RPI Phase 4: Ship
+
+Execute **Phase 4: Ship** of the RPI workflow for the issue specified in `$ARGUMENTS` or the user's request.
 
 ## Steps
 
 1. **Check task completion & branch state:**
-   - Parse `<issue_number>` from `$ARGUMENTS` (strip `#` if present).
+   - Extract `<issue_number>` (strip `#` if present).
    - Verify no open unchecked RPI tasks remain (unless intentionally deferred and confirmed by the user):
      ```bash
-     python3 .claude/skills/github-projects/scripts/gh_project.py tasks-list <issue_number>
-     python3 .claude/skills/github-projects/scripts/gh_project.py fetch <issue_number>
+     python3 .agents/skills/github-projects/scripts/gh_project.py tasks-list <issue_number>
+     python3 .agents/skills/github-projects/scripts/gh_project.py fetch <issue_number>
      ```
    - Confirm you are on a feature branch (not `main`) with clean or intended changes.
 
-2. **Run independent review (`rpi-reviewer`):**
-   - Invoke the `rpi-reviewer` subagent to audit the branch diff against `REVIEW.md` and `AGENTS.md`.
-   - **Gate check:** If `rpi-reviewer` returns `NEEDS CHANGES`, report all findings and **stop** without creating the PR.
+2. **Run independent code review:**
+   - Read `REVIEW.md` and `AGENTS.md`.
+   - If the active harness supports reviewer subagents, delegate the audit of `git diff origin/main...HEAD` (or current branch diff) to a read-only reviewer (`rpi-reviewer` in Claude Code, or a read-only review subagent in Antigravity/Codex/Cursor). Otherwise perform a dedicated review pass over the full diff and callers without editing files.
+   - **Gate check:** If the review returns `NEEDS CHANGES`, report all findings (`file:line`, trigger, consequence) and **stop** without creating the PR.
 
 3. **Run PR preflight checks:**
    - Execute:
@@ -40,6 +47,6 @@ Execute **Phase 4: Ship** of the RPI workflow for issue `$ARGUMENTS`.
    - Create/update PR with `gh pr create --title "..." --body-file ...` (with `--attach ...` if UI media exists).
    - Move the issue card to `in_review`:
      ```bash
-     python3 .claude/skills/github-projects/scripts/gh_project.py move <issue_number> --stage in_review
+     python3 .agents/skills/github-projects/scripts/gh_project.py move <issue_number> --stage in_review
      ```
    - Report the PR URL, preflight summary, and updated board status.

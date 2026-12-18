@@ -1,4 +1,5 @@
 ---
+description: Guardrails for audio/dictation lifecycle, Swift concurrency, model restoration, and deterministic tests.
 paths:
   - "TypeWhisper/**/*"
   - "TypeWhisperTests/**/*"

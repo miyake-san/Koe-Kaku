@@ -1,26 +1,19 @@
-# Koe-Kaku Agent Guide
+# Koe-Kaku Claude Code Adapter
 
-This repository uses an RPI (Research → Plan → Implement → Ship) workflow integrated with GitHub Issues and GitHub Projects v2.
+Shared repository instructions, PR rules, App Store parity rules, and verification commands live in [AGENTS.md](AGENTS.md) and [REVIEW.md](REVIEW.md).
 
-## Core References
+## Cross-Harness Layout
 
-- [AGENTS.md](AGENTS.md) — PR title prefixes (`(feature)`, `(bug)`, `(perf)`, `(chore)`), issue context + `Closes #<n>`, English screenshots/clips for visible UI changes, CI checks, and Mac App Store parity rules.
-- [REVIEW.md](REVIEW.md) — Review standards for audio/dictation lifecycle, Swift concurrency, plugins/dependencies, and deterministic regression tests.
-- Path-scoped conventions load automatically from `.claude/rules/` when touching App Store, Plugin SDK, or core app/test files.
+- `.claude/skills` → `../.agents/skills` (exposes `/rpi-setup`, `/rpi-research`, `/rpi-plan`, `/rpi-implement`, `/rpi-ship`, and `/github-projects` as native slash commands)
+- `.claude/rules` → `../.agents/rules` (path-scoped rules for App Store, Plugins/SDK, and Audio/Concurrency)
+- `.claude/agents/` provides `rpi-researcher` and `rpi-reviewer` read-only subagents used during Research and Ship.
+- Board config lives in `.agents/github-project.json` (`.agents/github-project.local.json` for local overrides) and intermediate artifacts live in `.rpi/` (gitignored).
 
-## RPI + GitHub Projects Workflow
+## Quick Workflow
 
-Use `/clear` between major phases to keep context focused. Intermediate artifacts live in `.rpi/<issue>-<slug>/` (gitignored), while durable summaries and checklists live on the GitHub Issue and Project board.
-
-- `/rpi-setup [project-number | --create "Board Title"]` — Verify `gh` scopes and connect `.claude/github-project.json` to a GitHub Project board.
-- `/rpi-research <issue# | new "title">` — Run read-only exploration (`rpi-researcher`), produce `.rpi/<issue>-<slug>/research.md` with a `GO / NO-GO` verdict, post a summary comment, and move the card to `research`.
-- `/rpi-plan <issue#>` — Draft phased `.rpi/<issue>-<slug>/plan.md`, sync the task checklist onto the Issue body, comment on the Issue, and move the card to `planned`.
-- `/rpi-implement <issue#> [phase]` — Move the card to `in_progress`, execute phases incrementally against verification gates, and check off completed tasks on the Issue.
-- `/rpi-ship <issue#>` — Run `rpi-reviewer` (`REVIEW.md` + `AGENTS.md`), execute preflight checks, open/update the PR, and move the card to `in_review`.
-
-## Verification Commands
-
-- `bash scripts/ci-checks.sh` — Fast cross-platform lint, Python tests, version sync, plugin manifest, and localization checks.
-- `bash scripts/pr-preflight.sh` — Full PR preflight including `TypeWhisperPluginSDK` Swift tests.
-- `swift test --package-path TypeWhisperPluginSDK` — Plugin SDK tests.
-- `scripts/appstore/build-dev.sh --run` — Sandboxed Mac App Store build check when touching shared or `APPSTORE` code.
+Run `/clear` between major phases:
+1. `/rpi-setup` — verify `gh` scopes and bind the GitHub Project v2 board
+2. `/rpi-research <issue# | new "title">` — read-only investigation + `GO / NO-GO` gate
+3. `/rpi-plan <issue#>` — phased plan + synced Issue checklist
+4. `/rpi-implement <issue#> [phase]` — phase-by-phase build + task checkoff
+5. `/rpi-ship <issue#>` — `REVIEW.md` review + `scripts/pr-preflight.sh` + PR + board move
