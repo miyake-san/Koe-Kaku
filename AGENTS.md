@@ -2,6 +2,36 @@
 
 `main` must remain an untouched mirror of `upstream/main`. All fork-specific changes live on the `custom` branch.
 
+### Upstream Sync Workflow (Git & Worktrees)
+
+One-time remote setup (already configured locally, shared across worktrees):
+
+```bash
+git remote add upstream https://github.com/TypeWhisper/typewhisper-mac.git
+git remote set-url --push upstream DISABLE
+```
+
+Pulling new commits from `TypeWhisper/typewhisper-mac` without breaking `main`:
+
+```bash
+# 1. Fetch upstream updates
+git fetch upstream
+
+# 2. Fast-forward main (ff-only — fails if any local commit accidentally landed on main)
+# If working in a linked worktree where main is checked out elsewhere:
+git -C /Volumes/miyake-san-data/projects/Koe-Kaku merge --ff-only upstream/main
+# Or from a single-checkout repo:
+# git checkout main && git merge --ff-only upstream/main
+
+git push origin main
+
+# 3. Rebase custom on top of the updated main
+git rebase main
+git push --force-with-lease origin custom
+```
+
+For new features or experiments, branch from `custom` (`git checkout -b feat/<name> custom`) and merge back into `custom` — never commit directly to `main`.
+
 ### Minimize Conflict Surface
 
 - **Isolate signing and Bundle ID in `CodeSigning.local.xcconfig`** (already ignored by `.gitignore`). Never commit personal `DEVELOPMENT_TEAM`, `CODE_SIGN_IDENTITY`, or machine-specific signing overrides to `project.pbxproj` or `CodeSigning.xcconfig`.

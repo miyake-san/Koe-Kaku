@@ -1,13 +1,14 @@
 # Koe-Kaku Brand Assets
 
-Per `TRADEMARK.md`, the original TypeWhisper logo and app icon must be replaced with Koe-Kaku artwork before any public redistribution.
+Per `TRADEMARK.md`, the original TypeWhisper logo and app icon have been replaced with Koe-Kaku artwork.
 
-## Asset Replacement Checklist
+## Included Assets
 
-Place the new Koe-Kaku artwork in this directory and update the macOS app icon set:
+- `assets/icon.png` — Koe-Kaku primary macOS app icon (512×512 PNG, transparent background).
+- `assets/icon-bezel.png` — Alternate metallic-bezel app icon variant (1024×1024 PNG).
+- `assets/banner.jpg` — Hero banner used in `README.md`.
+- `assets/menubar-icons.jpg` — Monochrome menu bar icon reference sheet (`IDLE` / `RECORDING`).
+- `TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/` — All 10 macOS `.appiconset` PNG sizes (16×16 through 512×512@2x) generated from the Koe-Kaku icon.
+- `TypeWhisperSafariExtension/Resources/icons/` — Safari extension icons (`16`, `32`, `48`, `128` px) updated to the Koe-Kaku icon.
 
-1. `assets/koe-kaku-icon.png` — master square logo/icon source (1024x1024 PNG) to replace `assets/icon.png`.
-2. `TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/` — replace the generated macOS `.appiconset` PNG sizes (16, 32, 64, 128, 256, 512, 1024 px) from `assets/koe-kaku-icon.png`.
-3. `TypeWhisper/Resources/Assets.xcassets/AccentColor.colorset/` — optional brand accent color override.
-
-To keep rebase conflicts against `upstream/main` minimal, avoid renaming the `AppIcon` asset catalog entry name in `project.pbxproj`.
+To keep rebase conflicts against `upstream/main` minimal, the `AppIcon` asset catalog entry name in `project.pbxproj` is intentionally unchanged.

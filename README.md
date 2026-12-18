@@ -12,7 +12,7 @@ result with reusable workflows. Your voice data stays on your Mac with local
 models - or use cloud APIs for faster processing.
 
 <p align="center">
-  <img src=".github/screenshots/app-store/01-indicator.png" width="800" alt="TypeWhisper settings window under the headline &quot;Dictate into any Mac app&quot;">
+  <img src="assets/banner.jpg" width="800" alt="Koe-Kaku — Voice to Structured Prompts for macOS">
 </p>
 
 TypeWhisper `1.8.2` is the current stable release for macOS, available as a
@@ -1089,6 +1089,25 @@ TypeWhisper/
 ```
 
 **Patterns:** MVVM with `ServiceContainer` singleton for dependency injection. ViewModels use a static `_shared` pattern. Localization via `String(localized:)` with `Localizable.xcstrings`.
+
+## Fork Workflow & Upstream Sync
+
+`main` is kept as an untouched mirror of `upstream/main` (`TypeWhisper/typewhisper-mac`). All Koe-Kaku customizations live on `custom`.
+
+```bash
+# One-time setup (blocks accidental push to upstream)
+git remote add upstream https://github.com/TypeWhisper/typewhisper-mac.git
+git remote set-url --push upstream DISABLE
+
+# Sync main (ff-only) and rebase custom
+git fetch upstream
+git -C /Volumes/miyake-san-data/projects/Koe-Kaku merge --ff-only upstream/main
+git push origin main
+
+# Inside the custom worktree:
+git rebase main
+git push --force-with-lease origin custom
+```
 
 ## License
 
