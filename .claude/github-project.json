@@ -1,0 +1,14 @@
+{
+  "owner": "miyake-san",
+  "repo": "miyake-san/Koe-Kaku",
+  "project_number": null,
+  "status_field": "Status",
+  "stages": {
+    "backlog": "Todo",
+    "research": "Research",
+    "planned": "Planned",
+    "in_progress": "In Progress",
+    "in_review": "In Review",
+    "done": "Done"
+  }
+}

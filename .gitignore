@@ -38,7 +38,9 @@ fastlane/screenshots/
 fastlane/test_output/
 
 # Claude Code
-.claude/
+.claude/settings.local.json
+.claude/github-project.local.json
+.rpi/
 .agents/
 .skills/
 
