@@ -221,6 +221,95 @@ final class WorkflowService: ObservableObject {
         fetchWorkflows()
     }
 
+    @discardableResult
+    func duplicateWorkflow(_ workflow: Workflow) -> Workflow? {
+        let baseName = workflow.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let copyName = uniqueCopyName(for: baseName.isEmpty ? workflow.template.definition.name : baseName)
+        let trigger = Self.duplicatedTrigger(from: workflow.trigger)
+
+        let duplicate = Workflow(
+            name: copyName,
+            isEnabled: workflow.isEnabled,
+            sortOrder: nextSortOrder(),
+            template: workflow.template,
+            trigger: trigger,
+            behavior: workflow.behavior,
+            output: workflow.output
+        )
+
+        modelContext.insert(duplicate)
+
+        var ordered = workflows
+        if let sourceIndex = ordered.firstIndex(where: { $0.id == workflow.id }) {
+            ordered.insert(duplicate, at: sourceIndex + 1)
+        } else {
+            ordered.append(duplicate)
+        }
+
+        let now = Date()
+        for (index, item) in ordered.enumerated() where item.sortOrder != index {
+            item.sortOrder = index
+            if item.id != duplicate.id {
+                item.updatedAt = now
+            }
+        }
+
+        save()
+        fetchWorkflows()
+        return duplicate
+    }
+
+    private func uniqueCopyName(for sourceName: String) -> String {
+        let existingNames = Set(workflows.map { $0.name.lowercased() })
+        let firstCandidate = "\(sourceName) Copy"
+        if !existingNames.contains(firstCandidate.lowercased()) {
+            return firstCandidate
+        }
+
+        var suffix = 2
+        while true {
+            let candidate = "\(sourceName) Copy \(suffix)"
+            if !existingNames.contains(candidate.lowercased()) {
+                return candidate
+            }
+            suffix += 1
+        }
+    }
+
+    private static func duplicatedTrigger(from source: WorkflowTrigger?) -> WorkflowTrigger {
+        guard let source else {
+            return .manual()
+        }
+
+        switch source.kind {
+        case .manual:
+            return .manual()
+        case .global:
+            return .global(
+                excludingApps: source.excludedAppBundleIdentifiers,
+                websites: source.excludedWebsitePatterns
+            )
+        case .app, .website, .hotkey:
+            if !source.appBundleIdentifiers.isEmpty {
+                return WorkflowTrigger(
+                    kind: .app,
+                    appBundleIdentifiers: source.appBundleIdentifiers,
+                    websitePatterns: source.websitePatterns,
+                    hotkeys: []
+                )
+            }
+            if !source.websitePatterns.isEmpty {
+                return WorkflowTrigger(
+                    kind: .website,
+                    appBundleIdentifiers: [],
+                    websitePatterns: source.websitePatterns,
+                    hotkeys: []
+                )
+            }
+            return .manual()
+        }
+    }
+
     func reorderWorkflows(_ orderedWorkflows: [Workflow]) {
         for (index, workflow) in orderedWorkflows.enumerated() {
             workflow.sortOrder = index

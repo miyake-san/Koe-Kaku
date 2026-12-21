@@ -24,8 +24,19 @@ STAGE_FALLBACKS: dict[str, list[str]] = {
     "research": ["Research", "Discovery", "In Progress", "Todo", "To Do"],
     "planned": ["Planned", "Ready", "Todo", "To Do", "In Progress"],
     "in_progress": ["In Progress", "Doing", "Active"],
+    "blocked": ["Blocked", "On Hold", "Waiting", "In Progress"],
     "in_review": ["In Review", "Review", "In Progress"],
     "done": ["Done", "Completed", "Closed"],
+}
+
+CARD_TYPES: dict[str, tuple[str, str]] = {
+    "epic": ("Epic", "epic"),
+    "feature": ("Feature", "feature"),
+    "bug": ("Bug", "bug"),
+    "spike": ("Spike", "spike"),
+    "adr": ("ADR", "adr"),
+    "rfc": ("RFC", "rfc"),
+    "chore": ("Chore", "chore"),
 }
 
 CHECKBOX_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
@@ -479,6 +490,132 @@ def _move_issue_on_board(
     }
 
 
+def _resolve_card_type(raw_type: str) -> tuple[str, str]:
+    key = raw_type.strip().lower()
+    if key not in CARD_TYPES:
+        raise GhError(f"Unknown card type '{raw_type}'. Valid types: {sorted(CARD_TYPES.keys())}")
+    return CARD_TYPES[key]
+
+
+def _set_card_type_on_board(
+    config: dict[str, Any], issue_number: int, raw_type: str, item_id: str | None = None
+) -> dict[str, Any]:
+    owner, repo, project_number = require_configured_project(config)
+    display_name, label_name = _resolve_card_type(raw_type)
+    type_field_name = str(config.get("type_field") or "Card Type")
+
+    run_gh(
+        ["issue", "edit", str(issue_number), "--repo", repo, "--add-label", label_name],
+        expect_json=False,
+    )
+
+    project = run_gh(
+        ["project", "view", str(project_number), "--owner", owner, "--format", "json"]
+    )
+    project_id = str(project["id"])
+    fields_data = run_gh(
+        ["project", "field-list", str(project_number), "--owner", owner, "--format", "json"]
+    )
+    type_field = next(
+        (
+            f
+            for f in fields_data.get("fields", [])
+            if str(f.get("name", "")).strip().lower() == type_field_name.strip().lower()
+            and isinstance(f.get("options"), list)
+        ),
+        None,
+    )
+    if type_field is None:
+        return {
+            "issue_number": issue_number,
+            "card_type": display_name,
+            "label": label_name,
+            "board_field_updated": False,
+        }
+
+    option_id, option_name = _resolve_option_by_name(type_field, display_name)
+    resolved_item_id = item_id
+    if resolved_item_id is None:
+        items_data = run_gh(
+            [
+                "project",
+                "item-list",
+                str(project_number),
+                "--owner",
+                owner,
+                "--limit",
+                "200",
+                "--format",
+                "json",
+            ]
+        )
+        item = find_project_item(items_data.get("items", []), issue_number, repo)
+        if item is None:
+            issue = run_gh(["issue", "view", str(issue_number), "--repo", repo, "--json", "url"])
+            added = run_gh(
+                [
+                    "project",
+                    "item-add",
+                    str(project_number),
+                    "--owner",
+                    owner,
+                    "--url",
+                    str(issue["url"]),
+                    "--format",
+                    "json",
+                ]
+            )
+            resolved_item_id = str(added["id"])
+        else:
+            resolved_item_id = str(item["id"])
+
+    run_gh(
+        [
+            "project",
+            "item-edit",
+            "--id",
+            resolved_item_id,
+            "--project-id",
+            project_id,
+            "--field-id",
+            str(type_field["id"]),
+            "--single-select-option-id",
+            option_id,
+            "--format",
+            "json",
+        ]
+    )
+    return {
+        "issue_number": issue_number,
+        "item_id": resolved_item_id,
+        "card_type": option_name,
+        "label": label_name,
+        "board_field_updated": True,
+    }
+
+
+def _link_subissue(repo: str, parent_number: int, child_number: int) -> dict[str, Any]:
+    child = run_gh(["api", f"repos/{repo}/issues/{child_number}"])
+    child_id = child.get("id")
+    if not isinstance(child_id, int):
+        raise GhError(f"Could not resolve numeric issue ID for #{child_number}.")
+    run_gh(
+        [
+            "api",
+            "-X",
+            "POST",
+            f"repos/{repo}/issues/{parent_number}/sub_issues",
+            "-F",
+            f"sub_issue_id={child_id}",
+        ]
+    )
+    return {
+        "parent_issue": parent_number,
+        "child_issue": child_number,
+        "child_id": child_id,
+    }
+
+
 def cmd_check_auth(_: argparse.Namespace, __: Path) -> dict[str, Any]:
     """Check gh authentication and project scopes."""
     try:
@@ -699,7 +836,14 @@ def cmd_create_ticket(args: argparse.Namespace, repo_root: Path) -> dict[str, An
     else:
         gh_args.extend(["--body", ""])
 
-    for label in args.label or []:
+    labels = list(args.label or [])
+    card_type_arg = getattr(args, "card_type", None)
+    if card_type_arg:
+        _, type_label = _resolve_card_type(card_type_arg)
+        if type_label not in labels:
+            labels.append(type_label)
+
+    for label in labels:
         gh_args.extend(["--label", label])
 
     raw_url = str(run_gh(gh_args, expect_json=False, input_text=input_text)).strip()
@@ -730,11 +874,57 @@ def cmd_create_ticket(args: argparse.Namespace, repo_root: Path) -> dict[str, An
         moved = _move_issue_on_board(config, issue_number, str(stages[args.stage]))
         status_name = str(moved["status"])
 
+    card_type_name: str | None = None
+    if card_type_arg:
+        typed = _set_card_type_on_board(config, issue_number, card_type_arg, item_id=item_id)
+        card_type_name = str(typed["card_type"])
+
+    parent_issue = getattr(args, "parent", None)
+    if parent_issue:
+        _link_subissue(repo, int(parent_issue), issue_number)
+
     return {
         "issue_number": issue_number,
         "url": raw_url,
         "item_id": item_id,
         "status": status_name,
+        "card_type": card_type_name,
+        "parent_issue": parent_issue,
+    }
+
+
+def cmd_set_type(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
+    """Set the Card Type label and project board field for an existing issue."""
+    config = load_config(repo_root)
+    return _set_card_type_on_board(config, args.issue_number, args.card_type)
+
+
+def cmd_link_subissue(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
+    """Attach an existing child issue as a native GitHub sub-issue of a parent issue."""
+    config = load_config(repo_root)
+    repo = require_repo(config)
+    return _link_subissue(repo, args.parent_issue, args.child_issue)
+
+
+def cmd_subissues(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
+    """List native GitHub sub-issues for a parent issue."""
+    config = load_config(repo_root)
+    repo = require_repo(config)
+    raw = run_gh(["api", f"repos/{repo}/issues/{args.parent_issue}/sub_issues"])
+    items = raw if isinstance(raw, list) else []
+    return {
+        "parent_issue": args.parent_issue,
+        "count": len(items),
+        "subissues": [
+            {
+                "number": item.get("number"),
+                "title": item.get("title"),
+                "state": item.get("state"),
+                "url": item.get("html_url"),
+            }
+            for item in items
+            if isinstance(item, dict)
+        ],
     }
 
 
@@ -884,16 +1074,45 @@ def build_parser() -> argparse.ArgumentParser:
     body_grp.add_argument("--body-file", help="Path to file containing issue body.")
     p_create.add_argument("--label", action="append", help="Label to apply (repeatable).")
     p_create.add_argument(
+        "--type",
+        dest="card_type",
+        choices=sorted(CARD_TYPES.keys()),
+        help="Card type (epic, feature, bug, spike, adr, rfc, chore).",
+    )
+    p_create.add_argument(
+        "--parent",
+        type=int,
+        help="Optional parent issue number to link this ticket as a native sub-issue (subcard).",
+    )
+    p_create.add_argument(
         "--stage",
         default="backlog",
         help="Initial canonical stage (default: backlog; pass 'none' to leave unset).",
     )
     p_create.set_defaults(handler=cmd_create_ticket)
 
+    p_type = sub.add_parser("set-type", help="Set Card Type label and board field on an existing issue.")
+    p_type.add_argument("issue_number", type=int, help="GitHub Issue number.")
+    p_type.add_argument(
+        "card_type",
+        choices=sorted(CARD_TYPES.keys()),
+        help="Card type (epic, feature, bug, spike, adr, rfc, chore).",
+    )
+    p_type.set_defaults(handler=cmd_set_type)
+
+    p_link = sub.add_parser("link-subissue", help="Link an existing child issue as a native sub-issue.")
+    p_link.add_argument("parent_issue", type=int, help="Parent GitHub Issue number (e.g. Epic).")
+    p_link.add_argument("child_issue", type=int, help="Child GitHub Issue number (subcard).")
+    p_link.set_defaults(handler=cmd_link_subissue)
+
+    p_subs = sub.add_parser("subissues", help="List native sub-issues linked to a parent issue.")
+    p_subs.add_argument("parent_issue", type=int, help="Parent GitHub Issue number.")
+    p_subs.set_defaults(handler=cmd_subissues)
+
     p_move = sub.add_parser("move", help="Move an issue to a stage or status column.")
     p_move.add_argument("issue_number", type=int, help="GitHub Issue number.")
     move_grp = p_move.add_mutually_exclusive_group(required=True)
-    move_grp.add_argument("--stage", help="Canonical stage (backlog/research/planned/in_progress/in_review/done).")
+    move_grp.add_argument("--stage", help="Canonical stage (backlog/research/planned/in_progress/blocked/in_review/done).")
     move_grp.add_argument("--status", help="Explicit Status column name on the board.")
     p_move.set_defaults(handler=cmd_move)
 

@@ -3,12 +3,14 @@
   "repo": "miyake-san/Koe-Kaku",
   "project_number": 3,
   "status_field": "Status",
+  "type_field": "Card Type",
   "stages": {
-    "backlog": "Todo",
-    "research": "In Progress",
-    "planned": "Todo",
+    "backlog": "Backlog",
+    "research": "Research",
+    "planned": "Planned",
     "in_progress": "In Progress",
-    "in_review": "In Progress",
+    "blocked": "Blocked",
+    "in_review": "In Review",
     "done": "Done"
   }
 }

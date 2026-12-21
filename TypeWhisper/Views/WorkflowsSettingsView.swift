@@ -212,6 +212,10 @@ private struct MyWorkflowsPage: View {
         }
     }
 
+    private var hasMissingWritingTemplates: Bool {
+        !KoeKakuWritingTemplates.missingDefaultTemplates(in: workflowService.workflows).isEmpty
+    }
+
     private var header: some View {
         SettingsPageHeader(
             localizedAppText("Workflows", de: "Workflows"),
@@ -220,18 +224,54 @@ private struct MyWorkflowsPage: View {
                 de: "Erstelle und verwalte die Workflows, die TypeWhisper aktiv ausführen soll."
             )
         ) {
-            Button {
-                navigation.createWorkflow()
-            } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label(localizedAppText("New Workflow", de: "Neuer Workflow"), systemImage: "plus")
-                    Image(systemName: "plus")
+            HStack(spacing: 8) {
+                if hasMissingWritingTemplates {
+                    Button {
+                        KoeKakuWritingTemplates.restoreMissingDefaultWorkflows(into: workflowService)
+                    } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Label(
+                                localizedAppText(
+                                    "Restore Templates",
+                                    de: "Vorlagen wiederherstellen",
+                                    ja: "テンプレートを復元",
+                                    zh: "恢复模板",
+                                    es: "Restaurar plantillas",
+                                    ru: "Восстановить шаблоны"
+                                ),
+                                systemImage: "arrow.counterclockwise"
+                            )
+                            Image(systemName: "arrow.counterclockwise")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help(
+                        localizedAppText(
+                            "Restore missing Koe-Kaku writing templates",
+                            de: "Fehlende Koe-Kaku-Schreibvorlagen wiederherstellen",
+                            ja: "削除されたKoe-Kakuライティングテンプレートを復元",
+                            zh: "恢复缺失的 Koe-Kaku 写作模板",
+                            es: "Restaurar las plantillas de escritura de Koe-Kaku faltantes",
+                            ru: "Восстановить отсутствующие шаблоны письма Koe-Kaku"
+                        )
+                    )
                 }
+
+                Button {
+                    navigation.createWorkflow()
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label(localizedAppText("New Workflow", de: "Neuer Workflow"), systemImage: "plus")
+                        Image(systemName: "plus")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .fixedSize()
+                .help(localizedAppText("New Workflow", de: "Neuer Workflow"))
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .fixedSize()
-            .help(localizedAppText("New Workflow", de: "Neuer Workflow"))
         }
     }
 
@@ -419,10 +459,28 @@ private struct MyWorkflowsPage: View {
             )
             .frame(maxWidth: 440)
         } actions: {
-            Button(localizedAppText("Create First Workflow", de: "Ersten Workflow erstellen")) {
-                navigation.createWorkflow()
+            HStack(spacing: 10) {
+                if hasMissingWritingTemplates {
+                    Button(
+                        localizedAppText(
+                            "Restore Writing Templates",
+                            de: "Schreibvorlagen wiederherstellen",
+                            ja: "ライティングテンプレートを復元",
+                            zh: "恢复写作模板",
+                            es: "Restaurar plantillas de escritura",
+                            ru: "Восстановить шаблоны письма"
+                        )
+                    ) {
+                        KoeKakuWritingTemplates.restoreMissingDefaultWorkflows(into: workflowService)
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Button(localizedAppText("Create First Workflow", de: "Ersten Workflow erstellen")) {
+                    navigation.createWorkflow()
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, minHeight: 320)
         .background {
@@ -496,6 +554,7 @@ private struct MyWorkflowsPage: View {
                     canMoveDown: canReorder && (orderedIds.firstIndex(of: workflow.id).map { $0 < orderedIds.count - 1 } ?? false),
                     isReorderingEnabled: canReorder,
                     onToggle: { workflowService.toggleWorkflow(workflow) },
+                    onDuplicate: { workflowService.duplicateWorkflow(workflow) },
                     onEdit: { navigation.editWorkflow(id: workflow.id) },
                     onDelete: { pendingDeleteWorkflowId = workflow.id },
                     onMoveUp: { move(workflow: workflow, by: -1) },
@@ -1028,6 +1087,7 @@ private struct WorkflowRow: View {
     let canMoveDown: Bool
     let isReorderingEnabled: Bool
     let onToggle: () -> Void
+    let onDuplicate: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
     let onMoveUp: () -> Void
@@ -1161,6 +1221,31 @@ private struct WorkflowRow: View {
                     focus: arrowFocus,
                     moveUp: onMoveUp,
                     moveDown: onMoveDown
+                )
+
+                Button(action: onDuplicate) {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+                .help(
+                    localizedAppText(
+                        "Duplicate",
+                        de: "Duplizieren",
+                        ja: "複製",
+                        zh: "复制",
+                        es: "Duplicar",
+                        ru: "Дублировать"
+                    )
+                )
+                .accessibilityLabel(
+                    localizedAppText(
+                        "Duplicate \(workflow.name)",
+                        de: "\(workflow.name) duplizieren",
+                        ja: "\(workflow.name)を複製",
+                        zh: "复制 \(workflow.name)",
+                        es: "Duplicar \(workflow.name)",
+                        ru: "Дублировать «\(workflow.name)»"
+                    )
                 )
 
                 Button(action: onEdit) {
@@ -1470,13 +1555,56 @@ private struct WorkflowEditorPage: View {
             if isEditing {
                 selectedTemplateCard(definition: draft.template.definition)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
-                    ForEach(WorkflowTemplate.catalog) { definition in
-                        WorkflowTemplateCard(
-                            definition: definition,
-                            isSelected: definition.template == draft.template
-                        ) {
-                            draft.selectTemplate(definition.template)
+                VStack(alignment: .leading, spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                        ForEach(WorkflowTemplate.catalog) { definition in
+                            WorkflowTemplateCard(
+                                definition: definition,
+                                isSelected: definition.template == draft.template
+                                    && (definition.template != .custom || draft.matchingWritingTemplate == nil)
+                            ) {
+                                draft.selectTemplate(definition.template)
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(
+                            localizedAppText(
+                                "Koe-Kaku Writing Templates",
+                                de: "Koe-Kaku-Schreibvorlagen",
+                                ja: "Koe-Kakuライティングテンプレート",
+                                zh: "Koe-Kaku 写作模板",
+                                es: "Plantillas de escritura de Koe-Kaku",
+                                ru: "Шаблоны письма Koe-Kaku"
+                            )
+                        )
+                        .font(.subheadline.weight(.semibold))
+
+                        Text(
+                            localizedAppText(
+                                "Pre-configured custom workflows you can customize and test immediately.",
+                                de: "Vorkonfigurierte eigene Workflows, die du direkt anpassen und testen kannst.",
+                                ja: "すぐに編集・テストできる事前設定済みのカスタムワークフローです。",
+                                zh: "预设的自定义工作流，可立即编辑并测试。",
+                                es: "Flujos personalizados preconfigurados que puedes ajustar y probar de inmediato.",
+                                ru: "Преднастроенные пользовательские сценарии, которые можно сразу изменить и проверить."
+                            )
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                            ForEach(KoeKakuWritingTemplates.all) { preset in
+                                KoeKakuWritingTemplateCard(
+                                    preset: preset,
+                                    isSelected: draft.matchingWritingTemplate == preset
+                                ) {
+                                    draft.applyWritingTemplate(preset)
+                                }
+                            }
                         }
                     }
                 }
@@ -3458,6 +3586,61 @@ private struct WorkflowTemplateCard: View {
     }
 }
 
+private struct KoeKakuWritingTemplateCard: View {
+    let preset: KoeKakuWritingTemplate
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
+                            .frame(width: 32, height: 32)
+
+                        Image(systemName: preset.systemImage)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    }
+                    Spacer()
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+
+                Text(preset.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                Text(preset.description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 108, maxHeight: .infinity, alignment: .topLeading)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(isSelected ? Color.accentColor.opacity(0.45) : Color.secondary.opacity(0.15), lineWidth: 1)
+                    )
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(preset.name)
+        .accessibilityHint(preset.description)
+        .accessibilityValue(isSelected ? String(localized: "Selected") : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("koeKaku.writingTemplate.\(preset.id)")
+    }
+}
+
 struct WorkflowSelectionRow: View {
     let title: String
     let subtitle: String?
@@ -3924,8 +4107,8 @@ struct WorkflowDraft {
     var providerId: String?
     var cloudModel: String?
     var effortId: String?
-    private let temperatureModeRaw: String?
-    private let temperatureValue: Double?
+    private var temperatureModeRaw: String?
+    private var temperatureValue: Double?
     var targetActionPluginId: String?
 
     init(template: WorkflowTemplate) {
@@ -4132,14 +4315,52 @@ struct WorkflowDraft {
         )
     }
 
+    var matchingWritingTemplate: KoeKakuWritingTemplate? {
+        guard template == .custom else { return nil }
+        let trimmed = customInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return KoeKakuWritingTemplates.all.first {
+            $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+    }
+
+    mutating func applyWritingTemplate(_ preset: KoeKakuWritingTemplate) {
+        template = .custom
+        name = preset.name
+        customInstruction = preset.instruction
+        outputFormat = preset.defaultOutputFormat ?? ""
+        temperatureModeRaw = PluginLLMTemperatureMode.custom.rawValue
+        temperatureValue = preset.defaultTemperatureValue
+        triggerMode = .manual
+        isAppTriggerEnabled = false
+        isWebsiteTriggerEnabled = false
+        isHotkeyTriggerEnabled = false
+        translationProcessor = .llmPrompt
+        translationTargetLanguage = ""
+        transcriptionEngineId = nil
+        transcriptionModelId = nil
+        inlineCommandsEnabled = nil
+    }
+
     mutating func selectTemplate(_ newTemplate: WorkflowTemplate) {
+        let previousPreset = matchingWritingTemplate
         let currentTrimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let previousDefaultName = template.definition.name
+        let matchesPresetName = KoeKakuWritingTemplates.all.contains { $0.matchesWorkflowName(currentTrimmedName) }
 
         template = newTemplate
 
-        if currentTrimmedName.isEmpty || currentTrimmedName == previousDefaultName {
+        if currentTrimmedName.isEmpty || currentTrimmedName == previousDefaultName || matchesPresetName {
             name = newTemplate.definition.name
+        }
+
+        if let previousPreset {
+            customInstruction = ""
+            if outputFormat == (previousPreset.defaultOutputFormat ?? "") {
+                outputFormat = ""
+            }
+            temperatureModeRaw = nil
+            temperatureValue = nil
         }
 
         if newTemplate != .translation {
@@ -4154,6 +4375,8 @@ struct WorkflowDraft {
 
         if newTemplate != .custom {
             customInstruction = ""
+            temperatureModeRaw = nil
+            temperatureValue = nil
         }
 
         if newTemplate == .dictation {

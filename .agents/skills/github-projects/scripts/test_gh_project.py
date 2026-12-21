@@ -112,6 +112,23 @@ class StageAndItemTests(unittest.TestCase):
                 "research": "Research",
                 "planned": "Planned",
                 "in_progress": "In Progress",
+                "blocked": "In Progress",
+                "in_review": "In Review",
+                "done": "Done",
+            },
+        )
+
+    def test_resolve_stage_mapping_seven_column_board_with_blocked(self) -> None:
+        options = ["Backlog", "Research", "Planned", "In Progress", "Blocked", "In Review", "Done"]
+        resolved = gp.resolve_stage_mapping(options)
+        self.assertEqual(
+            resolved,
+            {
+                "backlog": "Backlog",
+                "research": "Research",
+                "planned": "Planned",
+                "in_progress": "In Progress",
+                "blocked": "Blocked",
                 "in_review": "In Review",
                 "done": "Done",
             },
@@ -130,6 +147,7 @@ class StageAndItemTests(unittest.TestCase):
                 "research": "In Progress",
                 "planned": "Todo",
                 "in_progress": "In Progress",
+                "blocked": "In Progress",
                 "in_review": "In Progress",
                 "done": "Done",
             },

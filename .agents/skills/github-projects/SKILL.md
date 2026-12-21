@@ -19,7 +19,7 @@ Use [gh_project.py](./scripts/gh_project.py) to synchronize GitHub Issues, manag
 - Team config: `.agents/github-project.json`
 - Personal override (gitignored): `.agents/github-project.local.json`
 
-Canonical stages (`backlog`, `research`, `planned`, `in_progress`, `in_review`, `done`) map to board columns under `stages`. Both 6-column boards and default 3-column boards (`Todo`, `In Progress`, `Done`) are supported automatically via `setup`.
+Canonical stages (`backlog`, `research`, `planned`, `in_progress`, `blocked`, `in_review`, `done`) map to board columns under `stages`. Card types (`epic`, `feature`, `bug`, `spike`, `adr`, `rfc`, `chore`) map to both repository labels and the `Card Type` board field, and native GitHub Sub-Issues provide parent/subcard hierarchy.
 
 ## Commands
 
@@ -43,9 +43,22 @@ Run from the repository root with `python3 .agents/skills/github-projects/script
   python3 .agents/skills/github-projects/scripts/gh_project.py board
   python3 .agents/skills/github-projects/scripts/gh_project.py board --status "In Progress"
   ```
-- **Create a new ticket and add it to the board:**
+- **Create a new ticket (with optional type and parent Epic/issue) and add it to the board:**
   ```bash
-  python3 .agents/skills/github-projects/scripts/gh_project.py create-ticket --title "Support XYZ" --body-file .rpi/draft.md --stage backlog
+  python3 .agents/skills/github-projects/scripts/gh_project.py create-ticket --title "Epic: ..." --type epic --stage backlog
+  python3 .agents/skills/github-projects/scripts/gh_project.py create-ticket --title "Spike: ..." --type spike --parent 4 --stage research
+  python3 .agents/skills/github-projects/scripts/gh_project.py create-ticket --title "ADR: ..." --type adr --parent 4 --stage research
+  python3 .agents/skills/github-projects/scripts/gh_project.py create-ticket --title "RFC: ..." --type rfc --parent 4 --stage research
+  ```
+- **Set Card Type or manage native subcards (sub-issues):**
+  ```bash
+  python3 .agents/skills/github-projects/scripts/gh_project.py set-type 1 feature
+  python3 .agents/skills/github-projects/scripts/gh_project.py link-subissue 4 1
+  python3 .agents/skills/github-projects/scripts/gh_project.py subissues 4
+  ```
+- **Move an issue to blocked or any canonical stage:**
+  ```bash
+  python3 .agents/skills/github-projects/scripts/gh_project.py move 1 --stage blocked
   ```
 - **Fetch issue body, comments, parsed tasks, and board status:**
   ```bash
