@@ -273,6 +273,7 @@ enum UserDefaultsKeys {
     static let workflowDefaultLLMProviderId = "workflowDefaultLLMProviderId"
     static let workflowDefaultLLMCloudModel = "workflowDefaultLLMCloudModel"
     static let workflowShortTranscriptionMinimumWords = "workflowShortTranscriptionMinimumWords"
+    static let koeKakuDefaultWritingTemplatesSeeded = "koeKakuDefaultWritingTemplatesSeeded"
 
     // MARK: - Licensing
     static let managedLicenseKey = "ManagedLicenseKey"

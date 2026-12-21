@@ -211,6 +211,9 @@ final class ServiceContainer: ObservableObject {
         textDiffService = TextDiffService()
         profileService = ProfileService()
         workflowService = WorkflowService()
+        if !AppConstants.isRunningTests {
+            KoeKakuWritingTemplates.seedDefaultWorkflowsIfNeeded(into: workflowService)
+        }
         workflowService.onScreenContextWorkflowsAvailable = {
             // Asynchronous, so the system prompt never interrupts a save or app startup.
             DispatchQueue.main.async { ScreenContextService.requestPermissionIfNeeded() }
