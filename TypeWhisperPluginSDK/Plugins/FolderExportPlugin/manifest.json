@@ -1,0 +1,21 @@
+{
+    "id": "com.koekaku.folder-export",
+    "name": "Folder Export",
+    "version": "0.1.0",
+    "minHostVersion": "1.7.0",
+    "sdkCompatibilityVersion": "v1",
+    "minOSVersion": "14.0",
+    "author": "Koe-Kaku",
+    "description": "Save post-dictation results as new Markdown or OKF notes in a folder you choose. Existing files are never overwritten.",
+    "descriptions": {
+        "de": "Ergebnisse nach dem Diktat als neue Markdown- oder OKF-Notizen in einem Ordner deiner Wahl speichern. Vorhandene Dateien werden nie überschrieben.",
+        "es": "Guarda los resultados tras el dictado como notas nuevas en Markdown u OKF en la carpeta que elijas. Los archivos existentes nunca se sobrescriben.",
+        "ja": "ディクテーション後の結果を、選択したフォルダに新しいMarkdownまたはOKFノートとして保存します。既存のファイルが上書きされることはありません。",
+        "ru": "Сохраняйте результаты после диктовки как новые заметки Markdown или OKF в выбранной папке. Существующие файлы никогда не перезаписываются.",
+        "zh-Hans": "将听写后的结果保存为所选文件夹中的新 Markdown 或 OKF 笔记。绝不会覆盖已有文件。"
+    },
+    "category": "action",
+    "iconSystemName": "folder",
+    "principalClass": "FolderExportPlugin",
+    "locality": "local"
+}
