@@ -324,6 +324,16 @@ let package = Package(
             ]
         ),
         .target(
+            name: "FolderExportPlugin",
+            dependencies: ["TypeWhisperPluginSDK"],
+            path: "Plugins/FolderExportPlugin",
+            exclude: ["Tests"],
+            resources: [
+                .process("Localizable.xcstrings"),
+                .process("manifest.json"),
+            ]
+        ),
+        .target(
             name: "ContributorPlugin",
             dependencies: ["TypeWhisperPluginSDK"],
             path: "Plugins/ContributorPlugin",
@@ -789,6 +799,15 @@ let package = Package(
                 "ObsidianPlugin",
             ],
             path: "Plugins/ObsidianPlugin/Tests"
+        ),
+        .testTarget(
+            name: "FolderExportPluginTests",
+            dependencies: [
+                "TypeWhisperPluginSDK",
+                "TypeWhisperPluginSDKTesting",
+                "FolderExportPlugin",
+            ],
+            path: "Plugins/FolderExportPlugin/Tests"
         ),
         .testTarget(
             name: "ContributorPluginTests",

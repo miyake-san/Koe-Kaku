@@ -645,6 +645,10 @@
 		AA00000000000000000219 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000209 /* manifest.json */; };
 		AA00000000000000000220 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000210 /* Localizable.xcstrings */; };
 		AA00000000000000000221 /* TypeWhisperPluginSDK in Frameworks */ = {isa = PBXBuildFile; productRef = PP00000000000000000025 /* TypeWhisperPluginSDK */; };
+		FDEX00000000000000000001 /* FolderExportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDEX00000000000000000011 /* FolderExportPlugin.swift */; };
+		FDEX00000000000000000002 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = FDEX00000000000000000012 /* manifest.json */; };
+		FDEX00000000000000000003 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FDEX00000000000000000013 /* Localizable.xcstrings */; };
+		FDEX00000000000000000004 /* TypeWhisperPluginSDK in Frameworks */ = {isa = PBXBuildFile; productRef = FDEX00000000000000000050 /* TypeWhisperPluginSDK */; };
 		C07A00000000000000000001 /* ContributorModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07B00000000000000000001 /* ContributorModels.swift */; };
 		C07A00000000000000000002 /* ContributorQueueStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07B00000000000000000002 /* ContributorQueueStore.swift */; };
 		C07A00000000000000000003 /* ContributorAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07B00000000000000000003 /* ContributorAPIClient.swift */; };
@@ -1489,6 +1493,10 @@
 		BB00000000000000000209 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
 		BB00000000000000000210 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		BB00000000000000000211 /* ObsidianPlugin.bundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ObsidianPlugin.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
+		FDEX00000000000000000011 /* FolderExportPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderExportPlugin.swift; sourceTree = "<group>"; };
+		FDEX00000000000000000012 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
+		FDEX00000000000000000013 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		FDEX00000000000000000014 /* FolderExportPlugin.bundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FolderExportPlugin.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
 		C07B00000000000000000001 /* ContributorModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributorModels.swift; sourceTree = "<group>"; };
 		C07B00000000000000000002 /* ContributorQueueStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributorQueueStore.swift; sourceTree = "<group>"; };
 		C07B00000000000000000003 /* ContributorAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributorAPIClient.swift; sourceTree = "<group>"; };
@@ -2035,6 +2043,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FDEX00000000000000000041 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FDEX00000000000000000004 /* TypeWhisperPluginSDK in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C07C00000000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -2382,6 +2398,7 @@
 				5C3300000000000000000020 /* R2T2Plugin */,
 				CART00000000000000000020 /* CartesiaPlugin */,
 				CC00000000000000000030 /* ObsidianPlugin */,
+				FDEX00000000000000000020 /* FolderExportPlugin */,
 				C07D00000000000000000001 /* ContributorPlugin */,
 				CC00000000000000000031 /* ScriptPlugin */,
 				F18A00000000000000000020 /* FillerWordsPlugin */,
@@ -3272,6 +3289,17 @@
 			path = TypeWhisperPluginSDK/Plugins/ObsidianPlugin;
 			sourceTree = "<group>";
 		};
+		FDEX00000000000000000020 /* FolderExportPlugin */ = {
+			isa = PBXGroup;
+			children = (
+				FDEX00000000000000000011 /* FolderExportPlugin.swift */,
+				FDEX00000000000000000012 /* manifest.json */,
+				FDEX00000000000000000013 /* Localizable.xcstrings */,
+			);
+			name = FolderExportPlugin;
+			path = TypeWhisperPluginSDK/Plugins/FolderExportPlugin;
+			sourceTree = "<group>";
+		};
 		C07D00000000000000000001 /* ContributorPlugin */ = {
 			isa = PBXGroup;
 			children = (
@@ -3672,6 +3700,7 @@
 				5C3300000000000000000012 /* R2T2Plugin.bundle */,
 				CART00000000000000000012 /* CartesiaPlugin.bundle */,
 				BB00000000000000000211 /* ObsidianPlugin.bundle */,
+				FDEX00000000000000000014 /* FolderExportPlugin.bundle */,
 				C07B00000000000000000007 /* ContributorPlugin.bundle */,
 				BB00000000000000000215 /* ScriptPlugin.bundle */,
 				F18A00000000000000000012 /* FillerWordsPlugin.bundle */,
@@ -4576,6 +4605,26 @@
 			productReference = BB00000000000000000211 /* ObsidianPlugin.bundle */;
 			productType = "com.apple.product-type.bundle";
 		};
+		FDEX00000000000000000030 /* FolderExportPlugin */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FDEX00000000000000000031 /* Build configuration list for PBXNativeTarget "FolderExportPlugin" */;
+			buildPhases = (
+				FDEX00000000000000000040 /* Sources */,
+				FDEX00000000000000000041 /* Frameworks */,
+				FDEX00000000000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FolderExportPlugin;
+			packageProductDependencies = (
+				FDEX00000000000000000050 /* TypeWhisperPluginSDK */,
+			);
+			productName = FolderExportPlugin;
+			productReference = FDEX00000000000000000014 /* FolderExportPlugin.bundle */;
+			productType = "com.apple.product-type.bundle";
+		};
 		C07E00000000000000000001 /* ContributorPlugin */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = C07F00000000000000000003 /* Build configuration list for PBXNativeTarget "ContributorPlugin" */;
@@ -5316,6 +5365,7 @@
 				5C3300000000000000000040 /* R2T2Plugin */,
 				CART00000000000000000040 /* CartesiaPlugin */,
 				DD00000000000000000018 /* ObsidianPlugin */,
+				FDEX00000000000000000030 /* FolderExportPlugin */,
 				C07E00000000000000000001 /* ContributorPlugin */,
 				DD00000000000000000019 /* ScriptPlugin */,
 				F18A00000000000000000030 /* FillerWordsPlugin */,
@@ -5651,6 +5701,15 @@
 			files = (
 				AA00000000000000000219 /* manifest.json in Resources */,
 				AA00000000000000000220 /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FDEX00000000000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FDEX00000000000000000002 /* manifest.json in Resources */,
+				FDEX00000000000000000003 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -6734,6 +6793,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA00000000000000000218 /* ObsidianPlugin.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FDEX00000000000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FDEX00000000000000000001 /* FolderExportPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -8867,6 +8934,52 @@
 			};
 			name = Release;
 		};
+		FDEX00000000000000000032 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Folder Export";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = FolderExportPlugin;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Bundles";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.koekaku.folder-export;
+				PRODUCT_NAME = FolderExportPlugin;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				WRAPPER_EXTENSION = bundle;
+			};
+			name = Debug;
+		};
+		FDEX00000000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Folder Export";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = FolderExportPlugin;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Bundles";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.koekaku.folder-export;
+				PRODUCT_NAME = FolderExportPlugin;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				WRAPPER_EXTENSION = bundle;
+			};
+			name = Release;
+		};
 		C07F00000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -10764,6 +10877,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		FDEX00000000000000000031 /* Build configuration list for PBXNativeTarget "FolderExportPlugin" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FDEX00000000000000000032 /* Debug */,
+				FDEX00000000000000000033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		C07F00000000000000000003 /* Build configuration list for PBXNativeTarget "ContributorPlugin" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -11317,6 +11439,10 @@
 			productName = TypeWhisperPluginSDK;
 		};
 		PP00000000000000000025 /* TypeWhisperPluginSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = TypeWhisperPluginSDK;
+		};
+		FDEX00000000000000000050 /* TypeWhisperPluginSDK */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = TypeWhisperPluginSDK;
 		};
