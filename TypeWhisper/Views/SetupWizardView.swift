@@ -154,7 +154,14 @@ struct SetupWizardView: View {
 
     private var header: some View {
         VStack(spacing: 16) {
-            Text(localizedAppText("Koe-Kaku Setup", de: "Koe-Kaku Setup"))
+            Text(localizedAppText(
+                "Koe-Kaku Setup",
+                de: "Koe-Kaku Setup",
+                ja: "Koe-Kakuのセットアップ",
+                zh: "Koe-Kaku 设置",
+                es: "Configuración de Koe-Kaku",
+                ru: "Настройка Koe-Kaku"
+            ))
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(.primary)
 
@@ -1584,7 +1591,14 @@ struct SetupWizardView: View {
     }
 
     private var trialSuccessMessage: String {
-        localizedAppText("Koe-Kaku is ready to help you work faster.", de: "Koe-Kaku ist bereit, damit du schneller arbeiten kannst.")
+        localizedAppText(
+            "Koe-Kaku is ready to help you work faster.",
+            de: "Koe-Kaku ist bereit, damit du schneller arbeiten kannst.",
+            ja: "Koe-Kakuの準備ができました。作業をもっと速く進められます。",
+            zh: "Koe-Kaku 已就绪，可帮助你更高效地工作。",
+            es: "Koe-Kaku está listo para ayudarte a trabajar más rápido.",
+            ru: "Koe-Kaku готов помочь вам работать быстрее."
+        )
     }
 
     private var finishStep: some View {
@@ -2159,7 +2173,14 @@ private enum SetupWizardStep: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .welcome:
-            localizedAppText("Welcome to Koe-Kaku", de: "Willkommen bei Koe-Kaku")
+            localizedAppText(
+                "Welcome to Koe-Kaku",
+                de: "Willkommen bei Koe-Kaku",
+                ja: "Koe-Kakuへようこそ",
+                zh: "欢迎使用 Koe-Kaku",
+                es: "Te damos la bienvenida a Koe-Kaku",
+                ru: "Добро пожаловать в Koe-Kaku"
+            )
         case .permissions:
             localizedAppText("Permissions", de: "Berechtigungen")
         case .hotkey:
@@ -2176,7 +2197,14 @@ private enum SetupWizardStep: Int, CaseIterable, Identifiable {
         case .welcome:
             localizedAppText("Set up voice typing in a few simple steps.", de: "Richte Voice Typing in wenigen Schritten ein.")
         case .permissions:
-            localizedAppText("Koe-Kaku needs access to work on your Mac.", de: "Koe-Kaku braucht Zugriff, um auf deinem Mac zu funktionieren.")
+            localizedAppText(
+                "Koe-Kaku needs access to work on your Mac.",
+                de: "Koe-Kaku braucht Zugriff, um auf deinem Mac zu funktionieren.",
+                ja: "Koe-KakuがMacで動作するには、アクセス許可が必要です。",
+                zh: "Koe-Kaku 需要获得权限才能在你的 Mac 上运行。",
+                es: "Koe-Kaku necesita acceso para funcionar en tu Mac.",
+                ru: "Koe-Kaku нужен доступ, чтобы работать на вашем Mac."
+            )
         case .hotkey:
             localizedAppText("Start and stop dictation without leaving your app.", de: "Starte und stoppe Diktat, ohne deine App zu verlassen.")
         case .engineAI:
