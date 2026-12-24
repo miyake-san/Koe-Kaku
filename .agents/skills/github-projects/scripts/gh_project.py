@@ -26,6 +26,7 @@ STAGE_FALLBACKS: dict[str, list[str]] = {
     "in_progress": ["In Progress", "Doing", "Active"],
     "blocked": ["Blocked", "On Hold", "Waiting", "In Progress"],
     "in_review": ["In Review", "Review", "In Progress"],
+    "qa": ["QA / Testing", "QA", "Testing", "In Review", "In Progress"],
     "done": ["Done", "Completed", "Closed"],
 }
 
@@ -1112,7 +1113,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_move = sub.add_parser("move", help="Move an issue to a stage or status column.")
     p_move.add_argument("issue_number", type=int, help="GitHub Issue number.")
     move_grp = p_move.add_mutually_exclusive_group(required=True)
-    move_grp.add_argument("--stage", help="Canonical stage (backlog/research/planned/in_progress/blocked/in_review/done).")
+    move_grp.add_argument("--stage", help="Canonical stage (backlog/research/planned/in_progress/blocked/in_review/qa/done).")
     move_grp.add_argument("--status", help="Explicit Status column name on the board.")
     p_move.set_defaults(handler=cmd_move)
 

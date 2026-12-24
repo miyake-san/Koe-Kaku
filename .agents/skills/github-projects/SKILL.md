@@ -19,7 +19,7 @@ Use [gh_project.py](./scripts/gh_project.py) to synchronize GitHub Issues, manag
 - Team config: `.agents/github-project.json`
 - Personal override (gitignored): `.agents/github-project.local.json`
 
-Canonical stages (`backlog`, `research`, `planned`, `in_progress`, `blocked`, `in_review`, `done`) map to board columns under `stages`. Card types (`epic`, `feature`, `bug`, `spike`, `adr`, `rfc`, `chore`) map to both repository labels and the `Card Type` board field, and native GitHub Sub-Issues provide parent/subcard hierarchy.
+Canonical stages (`backlog`, `research`, `planned`, `in_progress`, `blocked`, `in_review`, `qa`, `done`) map to board columns under `stages`. Card types (`epic`, `feature`, `bug`, `spike`, `adr`, `rfc`, `chore`) map to both repository labels and the `Card Type` board field, and native GitHub Sub-Issues provide parent/subcard hierarchy.
 
 ## Commands
 

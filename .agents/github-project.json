@@ -11,6 +11,7 @@
     "in_progress": "In Progress",
     "blocked": "Blocked",
     "in_review": "In Review",
+    "qa": "QA / Testing",
     "done": "Done"
   }
 }
