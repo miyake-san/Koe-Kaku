@@ -1,12 +1,6 @@
 import AppKit
 import AVFoundation
-#if !APPSTORE
-import CryptoKit
-#endif
 import Foundation
-#if !APPSTORE
-import Network
-#endif
 import SwiftUI
 import TypeWhisperPluginSDK
 import os
@@ -22,7 +16,7 @@ enum OpenAINetworkAccessPolicy {
     }
 }
 
-// MARK: - OAuth Helpers
+// MARK: - Authentication
 
 private enum OpenAIAuthMode: String, Codable, CaseIterable, Hashable, Sendable {
     case apiKey = "api-key"
@@ -82,430 +76,6 @@ enum OpenAIPluginError: LocalizedError {
         }
     }
 }
-
-// ChatGPT login is not part of the App Store edition: it needs a localhost
-// callback listener and the Codex OAuth client. Only API keys are supported there.
-#if !APPSTORE
-private enum OpenAIOAuthConfig {
-    static let clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
-    static let issuer = "https://auth.openai.com"
-    static let codexAPIEndpoint = "https://chatgpt.com/backend-api/codex/responses"
-    static let codexModelsEndpoint = "https://chatgpt.com/backend-api/codex/models"
-    static let callbackHost = "localhost"
-    static let callbackPort: UInt16 = 1455
-    static let callbackPath = "/auth/callback"
-    static let authorizeOriginator = "opencode"
-
-    static var redirectURI: String {
-        "http://\(callbackHost):\(callbackPort)\(callbackPath)"
-    }
-}
-
-private enum OpenAIOAuthError: LocalizedError {
-    case callbackPortUnavailable
-    case invalidCallback
-    case missingAuthorizationCode
-    case invalidState
-    case exchangeFailed(Int)
-    case refreshFailed(Int)
-    case missingCredentials
-    case codexAuthMissing
-    case responseParsingFailed
-
-    var errorDescription: String? {
-        switch self {
-        case .callbackPortUnavailable:
-            "Could not start the local OAuth callback server."
-        case .invalidCallback:
-            "The OAuth callback was invalid."
-        case .missingAuthorizationCode:
-            "The OAuth callback did not include an authorization code."
-        case .invalidState:
-            "The OAuth callback state did not match."
-        case .exchangeFailed(let status):
-            "OpenAI token exchange failed with status \(status)."
-        case .refreshFailed(let status):
-            "OpenAI token refresh failed with status \(status)."
-        case .missingCredentials:
-            "ChatGPT login is not configured."
-        case .codexAuthMissing:
-            "No Codex login was found on this Mac."
-        case .responseParsingFailed:
-            "The ChatGPT response could not be parsed."
-        }
-    }
-}
-
-private struct OpenAIPKCECodes: Sendable {
-    let verifier: String
-    let challenge: String
-}
-
-private struct OpenAIOAuthTokenResponse: Decodable, Sendable {
-    let id_token: String?
-    let access_token: String
-    let refresh_token: String
-    let expires_in: Int?
-}
-
-private struct OpenAIDeviceClaims: Decodable, Sendable {
-    struct AuthInfo: Decodable, Sendable {
-        let chatgpt_account_id: String?
-        let chatgpt_plan_type: String?
-    }
-
-    let chatgpt_account_id: String?
-    let chatgpt_plan_type: String?
-    let organizations: [Organization]?
-    let exp: TimeInterval?
-    let authInfo: AuthInfo?
-
-    struct Organization: Decodable, Sendable {
-        let id: String
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case chatgpt_account_id
-        case chatgpt_plan_type
-        case organizations
-        case exp
-        case authInfo = "https://api.openai.com/auth"
-    }
-}
-
-private struct OpenAIOAuthMetadata: Sendable {
-    let accountID: String?
-    let planType: String?
-    let expiresAt: Date?
-}
-
-private final class OpenAILoopbackOAuthServer: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.typewhisper.openai.oauth")
-    private let expectedState: String
-    private var listener: NWListener?
-    private var continuation: CheckedContinuation<String, Error>?
-    private var pendingResult: Result<String, Error>?
-
-    init(expectedState: String) {
-        self.expectedState = expectedState
-    }
-
-    func start() throws {
-        let params = NWParameters.tcp
-        let listener = try NWListener(
-            using: params,
-            on: NWEndpoint.Port(rawValue: OpenAIOAuthConfig.callbackPort)!
-        )
-        listener.newConnectionHandler = { [weak self] connection in
-            self?.handle(connection)
-        }
-        listener.start(queue: queue)
-        self.listener = listener
-    }
-
-    func waitForCode() async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                if let pendingResult = self.pendingResult {
-                    continuation.resume(with: pendingResult)
-                    self.pendingResult = nil
-                    return
-                }
-                self.continuation = continuation
-            }
-        }
-    }
-
-    func stop() {
-        queue.async {
-            self.listener?.cancel()
-            self.listener = nil
-        }
-    }
-
-    private func handle(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        receive(on: connection, buffer: Data())
-    }
-
-    private func receive(on connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] content, _, isComplete, error in
-            guard let self else {
-                connection.cancel()
-                return
-            }
-
-            var accumulated = buffer
-            if let content {
-                accumulated.append(content)
-            }
-
-            if let requestLine = Self.requestLine(from: accumulated) {
-                let result = self.parseRequestLine(requestLine)
-                let html = Self.responseHTML(for: result)
-                self.sendHTML(html, on: connection)
-                self.finish(result)
-                return
-            }
-
-            if isComplete || error != nil {
-                self.sendHTML(Self.errorHTML("Incomplete callback request."), on: connection)
-                self.finish(.failure(OpenAIOAuthError.invalidCallback))
-                return
-            }
-
-            self.receive(on: connection, buffer: accumulated)
-        }
-    }
-
-    private func parseRequestLine(_ requestLine: String) -> Result<String, Error> {
-        let parts = requestLine.split(separator: " ", maxSplits: 2)
-        guard parts.count >= 2 else { return .failure(OpenAIOAuthError.invalidCallback) }
-
-        let rawTarget = String(parts[1])
-        guard let components = URLComponents(string: "http://localhost\(rawTarget)"),
-              components.path == OpenAIOAuthConfig.callbackPath else {
-            return .failure(OpenAIOAuthError.invalidCallback)
-        }
-
-        let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-        if let error = query["error"], !error.isEmpty {
-            return .failure(OpenAIOAuthError.invalidCallback)
-        }
-
-        guard query["state"] == expectedState else {
-            return .failure(OpenAIOAuthError.invalidState)
-        }
-
-        guard let code = query["code"], !code.isEmpty else {
-            return .failure(OpenAIOAuthError.missingAuthorizationCode)
-        }
-
-        return .success(code)
-    }
-
-    private func sendHTML(_ html: String, on connection: NWConnection) {
-        let body = Data(html.utf8)
-        let header = """
-        HTTP/1.1 200 OK\r
-        Content-Type: text/html; charset=utf-8\r
-        Content-Length: \(body.count)\r
-        Connection: close\r
-        \r
-        """
-
-        var data = Data(header.utf8)
-        data.append(body)
-        connection.send(content: data, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
-    }
-
-    private func finish(_ result: Result<String, Error>) {
-        queue.async {
-            self.listener?.cancel()
-            self.listener = nil
-
-            if let continuation = self.continuation {
-                self.continuation = nil
-                continuation.resume(with: result)
-            } else {
-                self.pendingResult = result
-            }
-        }
-    }
-
-    private static func requestLine(from data: Data) -> String? {
-        guard let request = String(data: data, encoding: .utf8),
-              let line = request.components(separatedBy: "\r\n").first,
-              line.contains("HTTP/1.1") else {
-            return nil
-        }
-        return line
-    }
-
-    private static func responseHTML(for result: Result<String, Error>) -> String {
-        switch result {
-        case .success:
-            return successHTML
-        case .failure(let error):
-            return errorHTML(error.localizedDescription)
-        }
-    }
-
-    private static let successHTML = """
-    <!doctype html>
-    <html>
-      <head>
-        <meta charset="utf-8">
-        <title>TypeWhisper Login</title>
-        <style>
-          body {
-            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-            margin: 0;
-            min-height: 100vh;
-            display: grid;
-            place-items: center;
-            background: #121212;
-            color: #f5f5f5;
-          }
-          .card {
-            max-width: 420px;
-            padding: 28px;
-            border-radius: 18px;
-            background: #1d1d1d;
-            box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
-          }
-          h1 { margin: 0 0 12px; font-size: 24px; }
-          p { margin: 0; color: #c7c7c7; line-height: 1.5; }
-        </style>
-      </head>
-      <body>
-        <div class="card">
-          <h1>Login abgeschlossen</h1>
-          <p>Sie können dieses Fenster schließen und zu TypeWhisper zurückkehren.</p>
-        </div>
-        <script>setTimeout(() => window.close(), 1800)</script>
-      </body>
-    </html>
-    """
-
-    private static func errorHTML(_ message: String) -> String {
-        """
-        <!doctype html>
-        <html>
-          <head>
-            <meta charset="utf-8">
-            <title>TypeWhisper Login</title>
-            <style>
-              body {
-                font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-                margin: 0;
-                min-height: 100vh;
-                display: grid;
-                place-items: center;
-                background: #121212;
-                color: #f5f5f5;
-              }
-              .card {
-                max-width: 460px;
-                padding: 28px;
-                border-radius: 18px;
-                background: #1d1d1d;
-                box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
-              }
-              h1 { margin: 0 0 12px; font-size: 24px; color: #ff8a72; }
-              p { margin: 0; color: #c7c7c7; line-height: 1.5; }
-            </style>
-          </head>
-          <body>
-            <div class="card">
-              <h1>Login fehlgeschlagen</h1>
-              <p>\(message)</p>
-            </div>
-          </body>
-        </html>
-        """
-    }
-}
-
-private func generatePKCECodes() -> OpenAIPKCECodes {
-    let verifier = randomOAuthString(length: 64)
-    let challengeData = Data(SHA256.hash(data: Data(verifier.utf8)))
-    return OpenAIPKCECodes(verifier: verifier, challenge: challengeData.base64URLEncodedString())
-}
-
-private func randomOAuthString(length: Int) -> String {
-    let charset = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-    return String((0..<length).map { _ in charset.randomElement()! })
-}
-
-private func randomState() -> String {
-    Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }).base64URLEncodedString()
-}
-
-private func buildOAuthAuthorizeURL(state: String, pkce: OpenAIPKCECodes) -> URL {
-    var components = URLComponents(string: "\(OpenAIOAuthConfig.issuer)/oauth/authorize")!
-    components.queryItems = [
-        URLQueryItem(name: "response_type", value: "code"),
-        URLQueryItem(name: "client_id", value: OpenAIOAuthConfig.clientID),
-        URLQueryItem(name: "redirect_uri", value: OpenAIOAuthConfig.redirectURI),
-        URLQueryItem(name: "scope", value: "openid profile email offline_access"),
-        URLQueryItem(name: "code_challenge", value: pkce.challenge),
-        URLQueryItem(name: "code_challenge_method", value: "S256"),
-        URLQueryItem(name: "id_token_add_organizations", value: "true"),
-        URLQueryItem(name: "codex_cli_simplified_flow", value: "true"),
-        URLQueryItem(name: "state", value: state),
-        URLQueryItem(name: "originator", value: OpenAIOAuthConfig.authorizeOriginator),
-    ]
-    return components.url!
-}
-
-private func exchangeAuthorizationCode(_ code: String, pkce: OpenAIPKCECodes) async throws -> OpenAIOAuthTokenResponse {
-    let url = URL(string: "\(OpenAIOAuthConfig.issuer)/oauth/token")!
-    var request = URLRequest(url: url)
-    request.httpMethod = "POST"
-    request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-    request.httpBody = URLSearchParams([
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": OpenAIOAuthConfig.redirectURI,
-        "client_id": OpenAIOAuthConfig.clientID,
-        "code_verifier": pkce.verifier,
-    ]).data
-
-    let (data, response) = try await PluginHTTPClient.data(for: request)
-    guard let httpResponse = response as? HTTPURLResponse else {
-        throw PluginChatError.networkError("Invalid OAuth response")
-    }
-    guard httpResponse.statusCode == 200 else {
-        throw OpenAIOAuthError.exchangeFailed(httpResponse.statusCode)
-    }
-    return try JSONDecoder().decode(OpenAIOAuthTokenResponse.self, from: data)
-}
-
-private func refreshOAuthToken(_ refreshToken: String) async throws -> OpenAIOAuthTokenResponse {
-    let url = URL(string: "\(OpenAIOAuthConfig.issuer)/oauth/token")!
-    var request = URLRequest(url: url)
-    request.httpMethod = "POST"
-    request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-    request.httpBody = URLSearchParams([
-        "grant_type": "refresh_token",
-        "refresh_token": refreshToken,
-        "client_id": OpenAIOAuthConfig.clientID,
-    ]).data
-
-    let (data, response) = try await PluginHTTPClient.data(for: request)
-    guard let httpResponse = response as? HTTPURLResponse else {
-        throw PluginChatError.networkError("Invalid OAuth refresh response")
-    }
-    guard httpResponse.statusCode == 200 else {
-        throw OpenAIOAuthError.refreshFailed(httpResponse.statusCode)
-    }
-    return try JSONDecoder().decode(OpenAIOAuthTokenResponse.self, from: data)
-}
-
-private func parseJWTClaims(token: String) -> OpenAIDeviceClaims? {
-    let parts = token.split(separator: ".")
-    guard parts.count == 3 else { return nil }
-    guard let data = Data(base64URLString: String(parts[1])) else { return nil }
-    return try? JSONDecoder().decode(OpenAIDeviceClaims.self, from: data)
-}
-
-private func extractOAuthMetadata(from tokens: OpenAIOAuthTokenResponse) -> OpenAIOAuthMetadata {
-    let idClaims = tokens.id_token.flatMap(parseJWTClaims(token:))
-    let accessClaims = parseJWTClaims(token: tokens.access_token)
-    let chosenClaims = idClaims ?? accessClaims
-
-    let accountID = chosenClaims?.chatgpt_account_id
-        ?? chosenClaims?.authInfo?.chatgpt_account_id
-        ?? chosenClaims?.organizations?.first?.id
-    let planType = chosenClaims?.chatgpt_plan_type ?? chosenClaims?.authInfo?.chatgpt_plan_type
-    let expiresAt = accessClaims?.exp.map(Date.init(timeIntervalSince1970:))
-
-    return OpenAIOAuthMetadata(accountID: accountID, planType: planType, expiresAt: expiresAt)
-}
-#endif
 
 // MARK: - Responses API
 
@@ -810,6 +380,8 @@ struct OpenAIRealtimeTranscriptionConfiguration: Sendable {
     let prompt: String?
     let keywords: [String]
     let delay: OpenAILiveTranscriptionDelay?
+    /// A piece of a finished recording, see `OpenAIRealtimeRecording`.
+    var isRecordingPiece = false
 
     var usesContextAwareHints: Bool {
         OpenAITranscriptionModelCapability.capability(for: modelID)?.usesContextAwareHints ?? false
@@ -1003,6 +575,9 @@ actor OpenAIRealtimeTranscriptCollector {
     private var serverError: String?
     private var connectionFailure: String?
     private var sessionReady = false
+    private var lastTextAt: ContinuousClock.Instant?
+    /// A turn without speech is reported as complete with an empty transcript.
+    private(set) var heardNothing = false
 
     @discardableResult
     func applyEvent(_ data: Data) throws -> String? {
@@ -1016,6 +591,7 @@ actor OpenAIRealtimeTranscriptCollector {
             let itemID = json["item_id"] as? String ?? UUID().uuidString
             let delta = json["delta"] as? String ?? ""
             deltaTexts[itemID, default: ""].append(delta)
+            lastTextAt = .now
             return currentText()
         case "conversation.item.input_audio_transcription.completed":
             let itemID = json["item_id"] as? String ?? UUID().uuidString
@@ -1027,6 +603,8 @@ actor OpenAIRealtimeTranscriptCollector {
                 completedTexts[itemID] = transcript
                 deltaTexts[itemID] = nil
             }
+            lastTextAt = .now
+            heardNothing = completedOrder.isEmpty
             return currentText()
         case "session.updated", "transcription_session.updated":
             sessionReady = true
@@ -1067,6 +645,11 @@ actor OpenAIRealtimeTranscriptCollector {
 
     var hasCompletedTranscript: Bool {
         !completedOrder.isEmpty
+    }
+
+    /// How long the server has written nothing, counted from `start` at the earliest.
+    func quietTime(since start: ContinuousClock.Instant) -> Duration {
+        ContinuousClock.now - max(start, lastTextAt ?? start)
     }
 
     var isSessionReady: Bool {
@@ -1281,6 +864,9 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
     static let targetSampleRate = 24_000
     static let socketOpenTimeoutNanoseconds: UInt64 = 10_000_000_000
     static let sessionReadyTimeoutNanoseconds: UInt64 = 3_000_000_000
+    private static let quietBeforeCommit: Duration = .seconds(2)
+    /// Ends the wait for a server that never stops writing.
+    private static let maximumWaitForQuiet: Duration = .seconds(60)
 
     private struct State {
         var finished = false
@@ -1292,6 +878,7 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
     private let receiveTask: Task<Void, Never>?
     private let collector: OpenAIRealtimeTranscriptCollector
     private let fallbackLanguage: String?
+    private let isRecordingPiece: Bool
     private let onProgress: @Sendable (String) -> Bool
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -1301,6 +888,7 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
         receiveTask: Task<Void, Never>?,
         collector: OpenAIRealtimeTranscriptCollector,
         language: String?,
+        isRecordingPiece: Bool = false,
         onProgress: @Sendable @escaping (String) -> Bool
     ) {
         self.urlSession = urlSession
@@ -1308,6 +896,7 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
         self.receiveTask = receiveTask
         self.collector = collector
         self.fallbackLanguage = language
+        self.isRecordingPiece = isRecordingPiece
         self.onProgress = onProgress
     }
 
@@ -1389,6 +978,7 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
             receiveTask: receiveTask,
             collector: collector,
             language: configuration.fallbackLanguage,
+            isRecordingPiece: configuration.isRecordingPiece,
             onProgress: onProgress
         )
     }
@@ -1548,6 +1138,9 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
         }
 
         if shouldFinish, let webSocketTask {
+            if isRecordingPiece {
+                try await waitForQuiet()
+            }
             if !(await collector.hasCompletedTranscript) {
                 try? await webSocketTask.send(.string(#"{"type":"input_audio_buffer.commit"}"#))
             }
@@ -1562,7 +1155,7 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
         }
 
         let result = await collector.finalResult(fallbackLanguage: fallbackLanguage)
-        if result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, webSocketTask != nil {
+        if result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, webSocketTask != nil, !isRecordingPiece {
             throw PluginTranscriptionError.apiError("Realtime API returned no transcript")
         }
         return result
@@ -1598,15 +1191,35 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
         }
     }
 
+    /// Waits until the server has stopped writing, see `OpenAIRealtimeRecording`.
+    private func waitForQuiet() async throws {
+        let start = ContinuousClock.now
+        while await collector.quietTime(since: start) < Self.quietBeforeCommit {
+            if let error = await collector.error {
+                throw PluginTranscriptionError.apiError(error)
+            }
+            guard ContinuousClock.now - start < Self.maximumWaitForQuiet else {
+                throw PluginTranscriptionError.networkError("Realtime API did not complete the transcript.")
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     private func waitForCompletedTranscript() async throws {
         for _ in 0..<100 {
             if await collector.hasCompletedTranscript {
+                return
+            }
+            if isRecordingPiece, await collector.heardNothing {
                 return
             }
             if let error = await collector.error {
                 throw PluginTranscriptionError.apiError(error)
             }
             try await Task.sleep(for: .milliseconds(100))
+        }
+        if isRecordingPiece {
+            throw PluginTranscriptionError.networkError("Realtime API did not complete the transcript.")
         }
     }
 
@@ -1651,6 +1264,139 @@ final class OpenAIRealtimeTranscriptionSession: LiveTranscriptionSession, @unche
             return transcriptionError.localizedDescription
         }
         return error.localizedDescription
+    }
+}
+
+/// Transcribes a finished recording over the realtime endpoint.
+///
+/// OpenAI reports a turn as complete about six seconds after the commit, with the
+/// words it has by then. A live dictation is transcribed while it is spoken, so
+/// nothing is missing. A finished recording arrives faster than it is transcribed:
+/// 20 seconds took up to 7 seconds, and of 30 seconds the end was missing
+/// (December 2026). A longer recording is therefore sent in pieces.
+enum OpenAIRealtimeRecording {
+    typealias Connect = @Sendable (
+        _ isRecordingPiece: Bool,
+        _ onProgress: @Sendable @escaping (String) -> Bool
+    ) async throws -> any LiveTranscriptionSession
+
+    private static let sampleRate = OpenAIRealtimeTranscriptionSession.sourceSampleRate
+    /// Transcribed in about four seconds, so it needs no pieces and no wait.
+    private static let maximumDirectSampleCount = 10 * sampleRate
+    /// Complete even if a long pause ends the wait for the last words too early.
+    private static let maximumPieceSampleCount = 20 * sampleRate
+    private static let minimumLastPieceSampleCount = 2 * sampleRate
+    private static let maximumParallelPieces = 3
+
+    static func transcribe(
+        _ samples: [Float],
+        chunkSampleCount: Int,
+        onProgress: @Sendable @escaping (String) -> Bool,
+        connect: @escaping Connect
+    ) async throws -> PluginTranscriptionResult {
+        guard samples.count > maximumDirectSampleCount else {
+            return try await transcribe(samples[...], chunkSampleCount: chunkSampleCount) {
+                try await connect(false, onProgress)
+            }
+        }
+
+        let pieces = pieces(of: samples)
+        let texts = OSAllocatedUnfairLock(initialState: [String](repeating: "", count: pieces.count))
+        let detectedLanguage = try await withThrowingTaskGroup(of: String?.self) { group in
+            for (index, piece) in pieces.enumerated() {
+                if index >= maximumParallelPieces {
+                    _ = try await group.next()
+                }
+                group.addTask {
+                    let result = try await transcribe(samples[piece], chunkSampleCount: chunkSampleCount) {
+                        try await connect(true) { text in
+                            onProgress(texts.withLock { texts in
+                                texts[index] = text
+                                return joinedText(texts)
+                            })
+                        }
+                    }
+                    texts.withLock { $0[index] = result.text }
+                    return result.detectedLanguage
+                }
+            }
+            return try await group.reduce(nil) { $0 ?? $1 }
+        }
+
+        let text = joinedText(texts.withLock { $0 })
+        guard !text.isEmpty else {
+            throw PluginTranscriptionError.apiError("Realtime API returned no transcript")
+        }
+        return PluginTranscriptionResult(text: text, detectedLanguage: detectedLanguage)
+    }
+
+    private static func transcribe(
+        _ samples: ArraySlice<Float>,
+        chunkSampleCount: Int,
+        connect: () async throws -> any LiveTranscriptionSession
+    ) async throws -> PluginTranscriptionResult {
+        let session = try await connect()
+        do {
+            for start in stride(from: samples.startIndex, to: samples.endIndex, by: chunkSampleCount) {
+                let end = min(start + chunkSampleCount, samples.endIndex)
+                try await session.appendAudio(samples: Array(samples[start..<end]))
+            }
+            return try await session.finish()
+        } catch {
+            await session.cancel()
+            throw error
+        }
+    }
+
+    /// Pieces that end at the quietest point of their second half.
+    static func pieces(of samples: [Float]) -> [Range<Int>] {
+        var pieces: [Range<Int>] = []
+        var start = 0
+        while samples.count - start > maximumPieceSampleCount {
+            let latestCut = min(
+                start + maximumPieceSampleCount,
+                samples.count - minimumLastPieceSampleCount
+            )
+            let cut = quietestPoint(in: samples, range: (start + maximumPieceSampleCount / 2)..<latestCut)
+            pieces.append(start..<cut)
+            start = cut
+        }
+        pieces.append(start..<samples.count)
+        return pieces
+    }
+
+    /// The middle of the 200 ms stretch with the least energy, compared in steps of 20 ms.
+    private static func quietestPoint(in samples: [Float], range: Range<Int>) -> Int {
+        let frameLength = sampleRate / 50
+        let energies = stride(from: range.lowerBound, to: range.upperBound - frameLength, by: frameLength).map { start in
+            samples[start..<(start + frameLength)].reduce(Float.zero) { $0 + $1 * $1 }
+        }
+        let stretch = 10
+        let energy = { (first: Int) in energies[first..<(first + stretch)].reduce(0, +) }
+        let quietest = (0...(energies.count - stretch)).min { energy($0) < energy($1) } ?? 0
+        return range.lowerBound + (quietest + stretch / 2) * frameLength
+    }
+
+    static func joinedText(_ texts: [String]) -> String {
+        texts.reduce(into: "") { joined, text in
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let first = text.first else { return }
+            if let last = joined.last, !(isWrittenWithoutSpaces(last) && isWrittenWithoutSpaces(first)) {
+                joined += " "
+            }
+            joined += text
+        }
+    }
+
+    /// Chinese and Japanese put no spaces between words or after their punctuation. Korean does.
+    private static func isWrittenWithoutSpaces(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 0x3000...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFF00...0xFFEF, 0x20000...0x323AF:
+            return true
+        default:
+            return false
+        }
     }
 }
 
@@ -2187,21 +1933,33 @@ final class OpenAIPlugin: NSObject,
     fileprivate var _transcriptionContext: String = ""
     fileprivate var _liveTranscriptionDelay: OpenAILiveTranscriptionDelay = .low
     fileprivate var _authMode: OpenAIAuthMode = .apiKey
+    #if !APPSTORE
+    /// Tests replace it, so that they do not share an account.
+    var chatGPT = OpenAIChatGPTAccount.shared
+    #endif
     fileprivate var _reasoningEffort: OpenAIReasoningEffort = .medium
     fileprivate var _llmTemperatureModeRaw: String = PluginLLMTemperatureMode.providerDefault.rawValue
     fileprivate var _llmTemperatureValue: Double = 0.3
-    fileprivate var _oauthAccessToken: String?
-    fileprivate var _oauthRefreshToken: String?
-    fileprivate var _oauthIDToken: String?
-    fileprivate var _oauthAccountID: String?
-    fileprivate var _oauthPlanType: String?
-    fileprivate var _oauthExpiresAt: Date?
 
     private let transcriptionHelper = PluginOpenAITranscriptionHelper(
         baseURL: "https://api.openai.com",
         responseFormat: "verbose_json"
     )
     private let contextAwareFileTranscriptionClient = OpenAIContextAwareFileTranscriptionClient()
+
+    typealias RealtimeSessionConnector = @Sendable (
+        _ apiKey: String,
+        _ configuration: OpenAIRealtimeTranscriptionConfiguration,
+        _ onProgress: @Sendable @escaping (String) -> Bool
+    ) async throws -> any LiveTranscriptionSession
+    /// Tests replace it. Finished recordings go through it.
+    var realtimeSessionConnector: RealtimeSessionConnector = { apiKey, configuration, onProgress in
+        try await OpenAIRealtimeTranscriptionSession.connect(
+            apiKey: apiKey,
+            configuration: configuration,
+            onProgress: onProgress
+        )
+    }
 
     private let chatHelper = PluginOpenAIChatHelper(baseURL: "https://api.openai.com")
 
@@ -2222,9 +1980,6 @@ final class OpenAIPlugin: NSObject,
 
     private static let storageKeys = (
         apiKey: "api-key",
-        oauthAccessToken: "oauth-access-token",
-        oauthRefreshToken: "oauth-refresh-token",
-        oauthIDToken: "oauth-id-token",
         authMode: "authMode",
         reasoningEffort: "reasoningEffort",
         selectedModel: "selectedModel",
@@ -2237,28 +1992,19 @@ final class OpenAIPlugin: NSObject,
         llmTemperatureValue: "llmTemperatureValue",
         fetchedLLMModels: "fetchedLLMModels",
         fetchedChatGPTModels: "fetchedChatGPTModels",
-        oauthAccountID: "oauthAccountID",
-        oauthPlanType: "oauthPlanType",
-        oauthExpiresAt: "oauthExpiresAt"
+        chatGPTPlanConfirmationShown: "chatGPTPlanConfirmationShown"
     )
 
-    private static let chatGPTOAuthFallbackModels: [PluginModelInfo] = [
+    /// Offered until OpenAI's list for the account has been fetched.
+    private static let chatGPTFallbackModels: [PluginModelInfo] = [
+        PluginModelInfo(id: "gpt-6.2-sol", displayName: "GPT-6.2 Sol"),
+        PluginModelInfo(id: "gpt-6.1-sol", displayName: "GPT-6.1 Sol"),
+        PluginModelInfo(id: "gpt-6.1-terra", displayName: "GPT-6.1 Terra"),
+        PluginModelInfo(id: "gpt-6-sol", displayName: "GPT-6 Sol"),
+        PluginModelInfo(id: "gpt-6-luna", displayName: "GPT-6 Luna"),
         PluginModelInfo(id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol"),
         PluginModelInfo(id: "gpt-5.6-terra", displayName: "GPT-5.6 Terra"),
         PluginModelInfo(id: "gpt-5.6-luna", displayName: "GPT-5.6 Luna"),
-        PluginModelInfo(id: "gpt-5.5", displayName: "GPT-5.5"),
-        PluginModelInfo(id: "gpt-5.4", displayName: "GPT-5.4"),
-        PluginModelInfo(id: "gpt-5.4-mini", displayName: "GPT-5.4 Mini"),
-        PluginModelInfo(id: "gpt-5.3-codex-spark", displayName: "GPT-5.3 Codex Spark"),
-        // Keep legacy selections available while offline. A successful refresh
-        // replaces this fallback with the account-specific server catalog.
-        PluginModelInfo(id: "gpt-5.4-nano", displayName: "GPT-5.4 Nano"),
-        PluginModelInfo(id: "gpt-5.3-codex", displayName: "GPT-5.3 Codex"),
-        PluginModelInfo(id: "gpt-5.2", displayName: "GPT-5.2"),
-        PluginModelInfo(id: "gpt-5.2-codex", displayName: "GPT-5.2 Codex"),
-        PluginModelInfo(id: "gpt-5.1-codex", displayName: "GPT-5.1 Codex"),
-        PluginModelInfo(id: "gpt-5.1-codex-max", displayName: "GPT-5.1 Codex Max"),
-        PluginModelInfo(id: "gpt-5.1-codex-mini", displayName: "GPT-5.1 Codex Mini"),
     ]
 
     // GPT-4.1 Nano and o4-mini are left out: OpenAI shut both down on 23 October 2026.
@@ -2278,9 +2024,7 @@ final class OpenAIPlugin: NSObject,
         self.host = host
         _apiKey = host.loadSecret(key: Self.storageKeys.apiKey)
         #if !APPSTORE
-        _oauthAccessToken = host.loadSecret(key: Self.storageKeys.oauthAccessToken)
-        _oauthRefreshToken = host.loadSecret(key: Self.storageKeys.oauthRefreshToken)
-        _oauthIDToken = host.loadSecret(key: Self.storageKeys.oauthIDToken)
+        chatGPT.activate(host: host)
 
         if let rawMode = host.userDefault(forKey: Self.storageKeys.authMode) as? String,
            let authMode = OpenAIAuthMode(rawValue: rawMode) {
@@ -2292,19 +2036,17 @@ final class OpenAIPlugin: NSObject,
             _reasoningEffort = reasoningEffort
         }
 
-        _oauthAccountID = host.userDefault(forKey: Self.storageKeys.oauthAccountID) as? String
-        _oauthPlanType = host.userDefault(forKey: Self.storageKeys.oauthPlanType) as? String
-        _oauthExpiresAt = host.userDefault(forKey: Self.storageKeys.oauthExpiresAt) as? Date
-
         if let data = host.userDefault(forKey: Self.storageKeys.fetchedLLMModels) as? Data,
            let models = try? JSONDecoder().decode([OpenAIFetchedModel].self, from: data) {
             _fetchedLLMModels = models
         }
+        #if !APPSTORE
         if let data = host.userDefault(forKey: Self.storageKeys.fetchedChatGPTModels) as? Data,
            let cache = try? JSONDecoder().decode(OpenAIChatGPTModelCache.self, from: data),
-           cache.accountID == _oauthAccountID {
+           cache.clientID == chatGPT.activeRegistration?.clientID {
             _fetchedChatGPTModels = cache.models
         }
+        #endif
 
         _selectedModelId = host.userDefault(forKey: Self.storageKeys.selectedModel) as? String
             ?? transcriptionModels.first?.id
@@ -2330,6 +2072,9 @@ final class OpenAIPlugin: NSObject,
 
     func deactivate() {
         host = nil
+        #if !APPSTORE
+        chatGPT.deactivate()
+        #endif
     }
 
     // MARK: - PluginAuthRoleStatusProviding
@@ -2351,7 +2096,7 @@ final class OpenAIPlugin: NSObject,
             guard isAvailable else {
                 return .unavailable(
                     reason: _authMode == .chatGPT
-                        ? "ChatGPT Login is not connected."
+                        ? chatGPTUnavailableReason
                         : Self.llmRequiresCredentialsReason,
                     requiredCredentialLabel: _authMode == .chatGPT
                         ? Self.chatGPTLoginCredentialLabel
@@ -2805,7 +2550,7 @@ final class OpenAIPlugin: NSObject,
                     PluginModelInfo(id: $0.id, displayName: $0.displayName)
                 }
             }
-            return Self.chatGPTOAuthFallbackModels
+            return Self.chatGPTFallbackModels
         }
         if !_fetchedLLMModels.isEmpty {
             return _fetchedLLMModels.map { PluginModelInfo(id: $0.id, displayName: $0.id) }
@@ -2931,6 +2676,7 @@ final class OpenAIPlugin: NSObject,
             #if APPSTORE
             throw PluginChatError.notConfigured
             #else
+            guard !PluginLLMRequestOrigin.isOtherProgram else { throw PluginPersonalPlanRefusal() }
             return try await processWithChatGPT(
                 systemPrompt: systemPrompt,
                 userText: userText,
@@ -3045,13 +2791,28 @@ final class OpenAIPlugin: NSObject,
 
     fileprivate var authMode: OpenAIAuthMode { _authMode }
     fileprivate var hasChatGPTCredentials: Bool {
-        guard let refreshToken = _oauthRefreshToken, !refreshToken.isEmpty else {
-            return (_oauthAccessToken?.isEmpty == false)
-        }
-        return !refreshToken.isEmpty
+        #if APPSTORE
+        false
+        #else
+        chatGPT.status == .connected
+        #endif
     }
 
-    fileprivate var chatGPTPlanType: String? { _oauthPlanType }
+    private var chatGPTUnavailableReason: String {
+        #if APPSTORE
+        Self.llmRequiresCredentialsReason
+        #else
+        (chatGPT.unavailableError ?? .notSignedIn).localizedDescription
+        #endif
+    }
+
+    /// Whether requests use the ChatGPT plan of the signed-in user, which OpenAI allows for
+    /// TypeWhisper itself but not for other programs. The host finds this method by its name and
+    /// leaves the plugin out for them.
+    @objc func usesPersonalLLMPlan() -> NSNumber {
+        NSNumber(value: _authMode == .chatGPT)
+    }
+
     fileprivate func supportedReasoningEfforts(for modelID: String) -> [OpenAIReasoningEffort] {
         Self.supportedReasoningEfforts(for: modelID)
     }
@@ -3129,15 +2890,17 @@ final class OpenAIPlugin: NSObject,
         host?.notifyCapabilitiesChanged()
     }
 
+    #if !APPSTORE
     fileprivate func setFetchedChatGPTModels(_ models: [OpenAIChatGPTModel]) {
         _fetchedChatGPTModels = models
-        let cache = OpenAIChatGPTModelCache(accountID: _oauthAccountID, models: models)
+        let cache = OpenAIChatGPTModelCache(clientID: chatGPT.activeRegistration?.clientID, models: models)
         if let data = try? JSONEncoder().encode(cache) {
             host?.setUserDefault(data, forKey: Self.storageKeys.fetchedChatGPTModels)
         }
         normalizeSelectedLLMModel()
         host?.notifyCapabilitiesChanged()
     }
+    #endif
 
     @discardableResult
     func refreshFetchedLLMModels() async -> [OpenAIFetchedModel] {
@@ -3158,8 +2921,10 @@ final class OpenAIPlugin: NSObject,
             #if APPSTORE
             return []
             #else
+            let clientID = chatGPT.activeRegistration?.clientID
             let models = await fetchChatGPTModels()
-            guard !models.isEmpty else { return [] }
+            // The list belongs to the account it was fetched for.
+            guard !models.isEmpty, clientID == chatGPT.activeRegistration?.clientID else { return [] }
             setFetchedChatGPTModels(models)
             return models.map { PluginModelInfo(id: $0.id, displayName: $0.displayName) }
             #endif
@@ -3193,67 +2958,51 @@ final class OpenAIPlugin: NSObject,
     }
 
     #if !APPSTORE
-    fileprivate func fetchChatGPTModels() async -> [OpenAIChatGPTModel] {
+    private func fetchChatGPTModels() async -> [OpenAIChatGPTModel] {
+        struct Response: Decodable {
+            let models: [OpenAIChatGPTModel]
+        }
+
         do {
-            let accessToken = try await validOAuthAccessToken()
-            let request = try Self.makeChatGPTModelsRequest(
-                accessToken: accessToken,
-                accountID: _oauthAccountID,
-                clientVersion: Self.chatGPTModelsClientVersion
-            )
-            let (data, response) = try await PluginHTTPClient.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200 else {
+            var request = URLRequest(url: OpenAIChatGPTService.modelsURL)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = 10
+            let (data, response, token) = try await chatGPTData(for: request) { try await PluginHTTPClient.data(for: $0) }
+            guard response.statusCode == 200 else {
+                if case OpenAIChatGPTError.planUsageNotAllowed = OpenAIChatGPTReply.error(from: data, statusCode: response.statusCode) {
+                    chatGPT.planUsageWasRefused(for: token)
+                }
                 return []
             }
 
-            let decoded = try JSONDecoder().decode(OpenAIChatGPTModelsResponse.self, from: data)
-            let sortedModels = decoded.models.enumerated()
-                .filter { !$0.element.id.isEmpty && $0.element.isVisibleInPicker }
-                .sorted {
-                    if $0.element.priority == $1.element.priority {
-                        return $0.offset < $1.offset
-                    }
-                    return $0.element.priority < $1.element.priority
-                }
-                .map(\.element)
-
+            // OpenAI's order is the one to show.
             var seenModelIDs = Set<String>()
-            return sortedModels.filter { seenModelIDs.insert($0.id).inserted }
+            return try JSONDecoder().decode(Response.self, from: data).models.filter {
+                !$0.id.isEmpty && $0.isVisibleInPicker && seenModelIDs.insert($0.id).inserted
+            }
         } catch {
             return []
         }
     }
 
-    nonisolated static func makeChatGPTModelsRequest(
-        accessToken: String,
-        accountID: String?,
-        clientVersion: String
-    ) throws -> URLRequest {
-        guard var components = URLComponents(string: OpenAIOAuthConfig.codexModelsEndpoint) else {
-            throw OpenAIPluginError.invalidURL(OpenAIOAuthConfig.codexModelsEndpoint)
+    /// Sends a request with the ChatGPT sign-in, a second time with a renewed token if OpenAI does
+    /// not accept the first one: only the renewal tells whether the user disconnected TypeWhisper.
+    private func chatGPTData(
+        for request: URLRequest,
+        send: (URLRequest) async throws -> (Data, URLResponse)
+    ) async throws -> (data: Data, response: HTTPURLResponse, token: OpenAIChatGPTAccount.AccessToken) {
+        var rejectedToken: OpenAIChatGPTAccount.AccessToken?
+        while true {
+            let token = try await chatGPT.accessToken(replacing: rejectedToken)
+            var request = request
+            request.setValue("Bearer \(token.value)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await send(request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw PluginChatError.networkError("Invalid response")
+            }
+            guard httpResponse.statusCode == 401, rejectedToken == nil else { return (data, httpResponse, token) }
+            rejectedToken = token
         }
-        components.queryItems = [
-            URLQueryItem(name: "client_version", value: clientVersion),
-        ]
-        guard let url = components.url else {
-            throw OpenAIPluginError.invalidURL(OpenAIOAuthConfig.codexModelsEndpoint)
-        }
-
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let accountID, !accountID.isEmpty {
-            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-ID")
-        }
-        request.timeoutInterval = 10
-        return request
-    }
-
-    private static var chatGPTModelsClientVersion: String {
-        let bundle = Bundle(for: OpenAIPlugin.self)
-        return bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? "1.3.5"
     }
     #endif
 
@@ -3301,103 +3050,48 @@ final class OpenAIPlugin: NSObject,
         configuration: OpenAIRealtimeTranscriptionConfiguration,
         onProgress: @Sendable @escaping (String) -> Bool
     ) async throws -> PluginTranscriptionResult {
-        let session = try await OpenAIRealtimeTranscriptionSession.connect(
-            apiKey: apiKey,
-            configuration: configuration,
+        let connect = realtimeSessionConnector
+        return try await OpenAIRealtimeRecording.transcribe(
+            audio.samples,
+            chunkSampleCount: 1_600,
             onProgress: onProgress
-        )
-
-        let chunkSize = 1_600
-        var offset = 0
-        while offset < audio.samples.count {
-            let end = min(offset + chunkSize, audio.samples.count)
-            try await session.appendAudio(samples: Array(audio.samples[offset..<end]))
-            offset = end
+        ) { isRecordingPiece, onProgress in
+            var configuration = configuration
+            configuration.isRecordingPiece = isRecordingPiece
+            return try await connect(apiKey, configuration, onProgress)
         }
-        return try await session.finish()
     }
 
     #if !APPSTORE
-    fileprivate func loginWithChatGPTInBrowser() async throws {
-        let state = randomState()
-        let pkce = generatePKCECodes()
-        let server = OpenAILoopbackOAuthServer(expectedState: state)
-
-        do {
-            try server.start()
-        } catch {
-            throw OpenAIOAuthError.callbackPortUnavailable
-        }
-
-        let authURL = buildOAuthAuthorizeURL(state: state, pkce: pkce)
-        NSWorkspace.shared.open(authURL)
-
-        do {
-            let code = try await server.waitForCode()
-            let tokens = try await exchangeAuthorizationCode(code, pkce: pkce)
-            storeOAuthTokens(tokens)
-        } catch {
-            server.stop()
-            throw error
-        }
+    fileprivate func signInWithChatGPT(
+        _ registration: OpenAIChatGPTAccount.Registration?,
+        asksForConsent: Bool = false
+    ) async throws {
+        try await chatGPT.signIn(with: registration, asksForConsent: asksForConsent)
+        clearFetchedChatGPTModels()
     }
 
-    fileprivate func importCodexLogin() throws {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".codex")
-            .appendingPathComponent("auth.json")
-        guard let data = try? Data(contentsOf: url) else {
-            throw OpenAIOAuthError.codexAuthMissing
-        }
+    fileprivate func signOutOfChatGPT() async throws -> Bool {
+        let isConfirmed = try await chatGPT.signOut()
+        clearFetchedChatGPTModels()
+        host?.notifyCapabilitiesChanged()
+        return isConfirmed
+    }
 
-        struct CodexAuthStore: Decodable {
-            struct Tokens: Decodable {
-                let access_token: String
-                let refresh_token: String
-                let id_token: String?
-                let account_id: String?
-            }
+    private func clearFetchedChatGPTModels() {
+        _fetchedChatGPTModels = []
+        host?.setUserDefault(nil, forKey: Self.storageKeys.fetchedChatGPTModels)
+        normalizeSelectedLLMModel()
+    }
 
-            let tokens: Tokens
-        }
-
-        let store = try JSONDecoder().decode(CodexAuthStore.self, from: data)
-        let imported = OpenAIOAuthTokenResponse(
-            id_token: store.tokens.id_token,
-            access_token: store.tokens.access_token,
-            refresh_token: store.tokens.refresh_token,
-            expires_in: nil
-        )
-        storeOAuthTokens(imported, preferredAccountID: store.tokens.account_id)
+    /// True once: OpenAI asks apps to confirm plan usage after the first sign-in only.
+    fileprivate func takePlanConfirmation() -> Bool {
+        let key = Self.storageKeys.chatGPTPlanConfirmationShown
+        guard chatGPT.status == .connected, host?.userDefault(forKey: key) as? Bool != true else { return false }
+        host?.setUserDefault(true, forKey: key)
+        return true
     }
     #endif
-
-    fileprivate func clearChatGPTLogin() {
-        _oauthAccessToken = nil
-        _oauthRefreshToken = nil
-        _oauthIDToken = nil
-        _oauthAccountID = nil
-        _oauthPlanType = nil
-        _oauthExpiresAt = nil
-        _fetchedChatGPTModels = []
-
-        if let host {
-            do {
-                try host.storeSecret(key: Self.storageKeys.oauthAccessToken, value: "")
-                try host.storeSecret(key: Self.storageKeys.oauthRefreshToken, value: "")
-                try host.storeSecret(key: Self.storageKeys.oauthIDToken, value: "")
-            } catch {
-                print("[OpenAIPlugin] Failed to clear OAuth tokens: \(error)")
-            }
-
-            host.setUserDefault(nil, forKey: Self.storageKeys.oauthAccountID)
-            host.setUserDefault(nil, forKey: Self.storageKeys.oauthPlanType)
-            host.setUserDefault(nil, forKey: Self.storageKeys.oauthExpiresAt)
-            host.setUserDefault(nil, forKey: Self.storageKeys.fetchedChatGPTModels)
-            normalizeSelectedLLMModel()
-            host.notifyCapabilitiesChanged()
-        }
-    }
 
     private func normalizeSelectedLLMModel() {
         let availableIDs = Set(supportedModels.map(\.id))
@@ -3410,228 +3104,48 @@ final class OpenAIPlugin: NSObject,
     }
 
     #if !APPSTORE
-    private func storeOAuthTokens(_ tokens: OpenAIOAuthTokenResponse, preferredAccountID: String? = nil) {
-        let metadata = extractOAuthMetadata(from: tokens)
-        let nextAccountID = preferredAccountID ?? metadata.accountID
-        let accountChanged = _oauthAccountID != nextAccountID
-        if accountChanged {
-            _fetchedChatGPTModels = []
-            host?.setUserDefault(nil, forKey: Self.storageKeys.fetchedChatGPTModels)
-        }
-
-        _oauthAccessToken = tokens.access_token
-        _oauthRefreshToken = tokens.refresh_token
-        _oauthIDToken = tokens.id_token
-        _oauthAccountID = nextAccountID
-        _oauthPlanType = metadata.planType
-        _oauthExpiresAt = metadata.expiresAt ?? Date().addingTimeInterval(Double(tokens.expires_in ?? 3600))
-
-        if let host {
-            do {
-                try host.storeSecret(key: Self.storageKeys.oauthAccessToken, value: tokens.access_token)
-                try host.storeSecret(key: Self.storageKeys.oauthRefreshToken, value: tokens.refresh_token)
-                try host.storeSecret(key: Self.storageKeys.oauthIDToken, value: tokens.id_token ?? "")
-            } catch {
-                print("[OpenAIPlugin] Failed to store OAuth tokens: \(error)")
-            }
-            host.setUserDefault(_oauthAccountID, forKey: Self.storageKeys.oauthAccountID)
-            host.setUserDefault(_oauthPlanType, forKey: Self.storageKeys.oauthPlanType)
-            host.setUserDefault(_oauthExpiresAt, forKey: Self.storageKeys.oauthExpiresAt)
-            normalizeSelectedLLMModel()
-            host.notifyCapabilitiesChanged()
-        }
-    }
-
-    private func validOAuthAccessToken() async throws -> String {
-        if let accessToken = _oauthAccessToken,
-           let expiresAt = _oauthExpiresAt,
-           expiresAt.timeIntervalSinceNow > 60 {
-            return accessToken
-        }
-
-        guard let refreshToken = _oauthRefreshToken, !refreshToken.isEmpty else {
-            throw OpenAIOAuthError.missingCredentials
-        }
-
-        let refreshed = try await refreshOAuthToken(refreshToken)
-        storeOAuthTokens(refreshed, preferredAccountID: _oauthAccountID)
-        return refreshed.access_token
-    }
-
     private func processWithChatGPT(
         systemPrompt: String,
         userText: String,
         model: String,
         reasoningEffort: String?
     ) async throws -> String {
-        let accessToken = try await validOAuthAccessToken()
-        let endpoint = URL(string: OpenAIOAuthConfig.codexAPIEndpoint)!
+        // OpenAI rejects a temperature and an output limit here.
+        var body = OpenAIResponsesClient.requestBody(
+            model: model,
+            systemPrompt: systemPrompt,
+            userText: userText,
+            reasoningEffort: reasoningEffort
+        )
+        body["stream"] = true
 
-        let instructions = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "You are a helpful assistant."
-            : systemPrompt
-
-        let requestBody: [String: Any] = [
-            "model": model,
-            "instructions": instructions,
-            "input": [
-                [
-                    "role": "user",
-                    "content": [
-                        [
-                            "type": "input_text",
-                            "text": userText,
-                        ],
-                    ],
-                ],
-            ],
-            "store": false,
-            "stream": true,
-        ]
-
-        var mutableRequestBody = requestBody
-        if let reasoningEffort {
-            mutableRequestBody["reasoning"] = ["effort": reasoningEffort]
-        }
-
-        var request = URLRequest(url: endpoint)
+        var request = URLRequest(url: OpenAIChatGPTService.responsesURL)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        if let accountID = _oauthAccountID, !accountID.isEmpty {
-            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-Id")
+        request.timeoutInterval = OpenAIResponsesClient.requestTimeout
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response, token) = try await chatGPTData(for: request) {
+            try await OpenAIResponsesClient.data(
+                for: $0,
+                endingAfter: .seconds(OpenAIResponsesClient.requestTimeout + 2)
+            )
         }
-        request.timeoutInterval = 60
-        request.httpBody = try JSONSerialization.data(withJSONObject: mutableRequestBody)
-
-        let (data, response) = try await PluginHTTPClient.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw PluginChatError.networkError("Invalid response")
-        }
-
-        switch httpResponse.statusCode {
-        case 200:
-            break
-        case 401:
-            throw PluginChatError.invalidApiKey
-        case 429:
-            throw PluginChatError.rateLimitOrQuota(from: data)
-        default:
-            throw PluginChatError.apiError(parseChatGPTErrorMessage(from: data, statusCode: httpResponse.statusCode))
-        }
-
-        if let text = parseChatGPTResponseText(from: data) {
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        throw OpenAIOAuthError.responseParsingFailed
-    }
-
-    private func parseChatGPTErrorMessage(from data: Data, statusCode: Int) -> String {
-        let fallback = "HTTP \(statusCode)"
-
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return fallback
-        }
-
-        if let detail = json["detail"] as? String, !detail.isEmpty {
-            return detail
-        }
-
-        if let error = json["error"] as? [String: Any],
-           let apiMessage = error["message"] as? String,
-           !apiMessage.isEmpty {
-            return apiMessage
-        }
-
-        if let message = json["message"] as? String, !message.isEmpty {
-            return message
-        }
-
-        return fallback
-    }
-
-    private func parseChatGPTResponseText(from data: Data) -> String? {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return parseChatGPTEventStreamText(from: data)
-        }
-
-        if let outputText = json["output_text"] as? String, !outputText.isEmpty {
-            return outputText
-        }
-
-        if let choices = json["choices"] as? [[String: Any]],
-           let first = choices.first,
-           let message = first["message"] as? [String: Any] {
-            if let content = message["content"] as? String, !content.isEmpty {
-                return content
+        do {
+            guard response.statusCode == 200 else {
+                throw OpenAIChatGPTReply.error(from: data, statusCode: response.statusCode)
             }
-            if let blocks = message["content"] as? [[String: Any]] {
-                let text = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
-                if !text.isEmpty { return text }
-            }
+            let text = try OpenAIChatGPTReply.text(fromEventStream: data)
+            chatGPT.setUsageLimitReached(false, for: token)
+            return text
+        } catch OpenAIChatGPTError.usageLimitReached {
+            chatGPT.setUsageLimitReached(true, for: token)
+            throw OpenAIChatGPTError.usageLimitReached
+        } catch OpenAIChatGPTError.planUsageNotAllowed {
+            chatGPT.planUsageWasRefused(for: token)
+            throw OpenAIChatGPTError.planUsageNotAllowed
         }
-
-        if let output = json["output"] as? [[String: Any]] {
-            for item in output {
-                if let content = item["content"] as? [[String: Any]] {
-                    let text = content.compactMap { block in
-                        (block["text"] as? String) ?? ((block["content"] as? [String: Any])?["text"] as? String)
-                    }.joined(separator: "\n")
-                    if !text.isEmpty { return text }
-                }
-            }
-        }
-
-        return nil
-    }
-
-    private func parseChatGPTEventStreamText(from data: Data) -> String? {
-        guard let stream = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-
-        var deltaBuffer = ""
-        var completedParts: [String] = []
-
-        for rawLine in stream.split(whereSeparator: \.isNewline) {
-            let line = String(rawLine)
-            guard line.hasPrefix("data: ") else { continue }
-
-            let payload = String(line.dropFirst(6))
-            guard payload != "[DONE]",
-                  let payloadData = payload.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
-                  let type = json["type"] as? String else {
-                continue
-            }
-
-            switch type {
-            case "response.output_text.delta":
-                if let delta = json["delta"] as? String {
-                    deltaBuffer.append(delta)
-                }
-            case "response.output_text.done":
-                if let text = json["text"] as? String, !text.isEmpty {
-                    completedParts.append(text)
-                }
-            case "response.content_part.done":
-                if let part = json["part"] as? [String: Any],
-                   let text = part["text"] as? String,
-                   !text.isEmpty {
-                    completedParts.append(text)
-                }
-            default:
-                continue
-            }
-        }
-
-        if !deltaBuffer.isEmpty {
-            return deltaBuffer
-        }
-
-        let completedText = completedParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return completedText.isEmpty ? nil : completedText
     }
     #endif
 
@@ -3849,7 +3363,6 @@ struct OpenAIFetchedModel: Codable, Sendable {
 struct OpenAIChatGPTModel: Codable, Sendable {
     let id: String
     let displayName: String
-    let priority: Int
     let visibility: String?
 
     var isVisibleInPicker: Bool {
@@ -3859,19 +3372,16 @@ struct OpenAIChatGPTModel: Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id = "slug"
         case displayName = "display_name"
-        case priority
         case visibility
     }
 
     init(
         id: String,
         displayName: String,
-        priority: Int,
         visibility: String?
     ) {
         self.id = id
         self.displayName = displayName
-        self.priority = priority
         self.visibility = visibility
     }
 
@@ -3886,17 +3396,13 @@ struct OpenAIChatGPTModel: Codable, Sendable {
         } else {
             displayName = id
         }
-        priority = try container.decodeIfPresent(Int.self, forKey: .priority) ?? Int.max
         visibility = try container.decodeIfPresent(String.self, forKey: .visibility)
     }
 }
 
-private struct OpenAIChatGPTModelsResponse: Decodable, Sendable {
-    let models: [OpenAIChatGPTModel]
-}
-
 struct OpenAIChatGPTModelCache: Codable, Sendable {
-    let accountID: String?
+    /// The registration of the account the list was fetched for.
+    let clientID: String?
     let models: [OpenAIChatGPTModel]
 }
 
@@ -3933,9 +3439,15 @@ private struct OpenAISettingsView: View {
     @State private var isRefreshingLLMModels = false
     @State private var llmRefreshMessage: String?
     #if !APPSTORE
-    @State private var oauthBusy = false
-    @State private var oauthStatusMessage: String?
-    @State private var oauthErrorMessage: String?
+    @State private var chatGPTStatus: OpenAIChatGPTAccount.Status = .signedOut
+    @State private var chatGPTActivity: ChatGPTActivity?
+    @State private var chatGPTMessage: String?
+    @State private var showsPlanConfirmation = false
+
+    private enum ChatGPTActivity {
+        case signingIn
+        case signingOut
+    }
     #endif
     private let bundle = Bundle(for: OpenAIPlugin.self)
 
@@ -3958,8 +3470,7 @@ private struct OpenAISettingsView: View {
                     selectedLLMModel = plugin.selectedLLMModelId ?? plugin.supportedModels.first?.id ?? ""
                     syncReasoningEffortWithSelectedModel()
                     llmRefreshMessage = nil
-                    oauthErrorMessage = nil
-                    oauthStatusMessage = nil
+                    chatGPTMessage = nil
                     if plugin.isAvailable {
                         refreshLLMModels(showStatus: false)
                     }
@@ -4159,76 +3670,135 @@ private struct OpenAISettingsView: View {
     #if !APPSTORE
     private var chatGPTSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("ChatGPT Login", bundle: bundle)
+            Text("Use Your ChatGPT Plan", bundle: bundle)
                 .font(.headline)
 
-            Text("Use your existing ChatGPT Plus/Pro or Codex login for prompt processing. Transcription and text-to-speech still require an API key.", bundle: bundle)
+            Text("Workflows and prompts use the usage included in your ChatGPT plan. Transcription and text-to-speech still require an API key.", bundle: bundle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 8) {
-                Button(String(localized: "Sign In In Browser", bundle: bundle)) {
-                    startBrowserLogin()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(oauthBusy)
-
-                Button(String(localized: "Import Codex Login", bundle: bundle)) {
-                    importCodexLogin()
-                }
-                .buttonStyle(.bordered)
-                .disabled(oauthBusy)
-
-                if plugin.hasChatGPTCredentials {
-                    Button(String(localized: "Remove", bundle: bundle)) {
-                        plugin.clearChatGPTLogin()
-                        oauthStatusMessage = nil
-                        oauthErrorMessage = nil
-                    }
-                    .buttonStyle(.bordered)
-                    .foregroundStyle(.red)
-                    .disabled(oauthBusy)
-                    .accessibilityLabel(Text("Remove ChatGPT login", bundle: bundle))
-                }
-            }
-
-            if oauthBusy {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Waiting for OpenAI login...", bundle: bundle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if plugin.hasChatGPTCredentials {
+            switch chatGPTStatus {
+            case .connected:
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                         .accessibilityHidden(true)
-                    Text("ChatGPT login connected", bundle: bundle)
-                        .font(.caption)
-                        .foregroundStyle(.green)
+                    Text("Using ChatGPT plan", bundle: bundle)
+                    Link(String(localized: "Manage Usage", bundle: bundle), destination: OpenAIChatGPTService.usageSettingsURL)
                 }
+                .font(.caption)
+                if plugin.chatGPT.isUsageLimitReached {
+                    chatGPTWarning(Text("Usage limit reached. Choose Manage Usage to check the limits of your plan and of TypeWhisper.", bundle: bundle))
+                }
+                chatGPTAccountRow
+            case .planUsageNotAllowed:
+                chatGPTWarning(Text("TypeWhisper is not allowed to use your ChatGPT plan. Allow it, or choose API Key above.", bundle: bundle))
+                chatGPTAccountRow
+            case .signInChanged:
+                chatGPTWarning(Text("OpenAI has a new sign-in for apps. Sign in once more to keep using ChatGPT.", bundle: bundle))
+                chatGPTSignInButtons
+            case .signInEnded:
+                chatGPTWarning(Text("Your ChatGPT sign-in is no longer valid. Sign in again.", bundle: bundle))
+                chatGPTSignInButtons
+            case .signedOut:
+                chatGPTSignInButtons
             }
 
-            if let plan = plugin.chatGPTPlanType, !plan.isEmpty {
-                Text(String(localized: "Connected plan: \(plan)", bundle: bundle))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let chatGPTActivity {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    switch chatGPTActivity {
+                    case .signingIn:
+                        Text("Continue in your browser. TypeWhisper then connects automatically.", bundle: bundle)
+                            .foregroundStyle(.secondary)
+                        Button(String(localized: "Cancel", bundle: bundle)) {
+                            Task { await plugin.chatGPT.cancelSignIn() }
+                        }
+                        .buttonStyle(.link)
+                    case .signingOut:
+                        Text("Signing out...", bundle: bundle)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
             }
 
-            if let oauthStatusMessage, !oauthStatusMessage.isEmpty {
-                Text(oauthStatusMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let oauthErrorMessage, !oauthErrorMessage.isEmpty {
-                Text(oauthErrorMessage)
+            if let chatGPTMessage {
+                Text(chatGPTMessage)
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+        }
+        .onAppear { chatGPTStatus = plugin.chatGPT.status }
+        .alert(String(localized: "You're using your ChatGPT plan", bundle: bundle), isPresented: $showsPlanConfirmation) {
+            Button(String(localized: "Got It", bundle: bundle)) {}
+        } message: {
+            Text("Workflows and prompts in TypeWhisper now count toward the usage of your ChatGPT plan. You can manage it in ChatGPT's settings.", bundle: bundle)
+        }
+    }
+
+    private func chatGPTWarning(_ text: Text) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            text
+        }
+        .font(.caption)
+        .foregroundStyle(.orange)
+    }
+
+    private var chatGPTAccountRow: some View {
+        HStack(spacing: 8) {
+            let registration = plugin.chatGPT.activeRegistration
+            if chatGPTStatus == .planUsageNotAllowed {
+                Button(String(localized: "Allow in ChatGPT", bundle: bundle)) {
+                    signInWithChatGPT(registration, asksForConsent: true)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            Button(String(localized: "Sign Out", bundle: bundle)) {
+                signOutOfChatGPT()
+            }
+            .buttonStyle(.bordered)
+            if let name = registration?.name {
+                Text(name)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .disabled(chatGPTActivity != nil)
+    }
+
+    @ViewBuilder
+    private var chatGPTSignInButtons: some View {
+        let registrations = plugin.chatGPT.registrations
+        HStack(spacing: 8) {
+            Button(String(localized: "Continue with ChatGPT", bundle: bundle)) {
+                signInWithChatGPT(registrations.first)
+            }
+            .buttonStyle(.borderedProminent)
+
+            if !registrations.isEmpty {
+                Menu(String(localized: "Other Account", bundle: bundle)) {
+                    ForEach(registrations.dropFirst(), id: \.clientID) { registration in
+                        Button(registration.name ?? registration.clientID) {
+                            signInWithChatGPT(registration)
+                        }
+                    }
+                    Button(String(localized: "Add Account...", bundle: bundle)) {
+                        signInWithChatGPT(nil)
+                    }
+                }
+                .fixedSize()
+            }
+        }
+        .disabled(chatGPTActivity != nil)
+
+        if let name = registrations.first?.name {
+            Text("Last used: \(name)", bundle: bundle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
     #endif
@@ -4302,7 +3872,7 @@ private struct OpenAISettingsView: View {
             }
 
             if authMode == .chatGPT {
-                Text("ChatGPT login uses the supported ChatGPT/Codex model list. Use API Key mode for the full OpenAI API catalog.", bundle: bundle)
+                Text("Shows the models your ChatGPT plan offers for apps. Use API Key mode for the full OpenAI API catalog.", bundle: bundle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if fetchedLLMModels.isEmpty {
@@ -4460,6 +4030,10 @@ private struct OpenAISettingsView: View {
             let models = await plugin.refreshAvailableLLMModels()
             await MainActor.run {
                 isRefreshingLLMModels = false
+                #if !APPSTORE
+                // The request may have found the sign-in to be over.
+                chatGPTStatus = plugin.chatGPT.status
+                #endif
                 if !models.isEmpty {
                     fetchedLLMModels = plugin._fetchedLLMModels
                     selectedLLMModel = plugin.selectedLLMModelId ?? models.first?.id ?? selectedLLMModel
@@ -4468,7 +4042,7 @@ private struct OpenAISettingsView: View {
                         if authMode == .apiKey {
                             llmRefreshMessage = String(localized: "Fetched \(models.count) OpenAI API models.", bundle: bundle)
                         } else {
-                            llmRefreshMessage = String(localized: "Updated ChatGPT/Codex model list.", bundle: bundle)
+                            llmRefreshMessage = String(localized: "Updated the ChatGPT model list.", bundle: bundle)
                         }
                     }
                 } else if showStatus {
@@ -4479,81 +4053,49 @@ private struct OpenAISettingsView: View {
     }
 
     #if !APPSTORE
-    private func startBrowserLogin() {
-        oauthBusy = true
-        oauthStatusMessage = String(localized: "Complete the OpenAI login in your browser. TypeWhisper will finish the connection automatically.", bundle: bundle)
-        oauthErrorMessage = nil
-
+    private func signInWithChatGPT(_ registration: OpenAIChatGPTAccount.Registration?, asksForConsent: Bool = false) {
+        chatGPTActivity = .signingIn
+        chatGPTMessage = nil
         Task {
+            var message: String?
             do {
-                try await plugin.loginWithChatGPTInBrowser()
-                await MainActor.run {
-                    oauthBusy = false
-                    oauthStatusMessage = String(localized: "ChatGPT login connected.", bundle: bundle)
-                    selectedLLMModel = plugin.selectedLLMModelId ?? plugin.supportedModels.first?.id ?? ""
-                    syncReasoningEffortWithSelectedModel()
-                    refreshLLMModels(showStatus: false)
+                try await plugin.signInWithChatGPT(registration, asksForConsent: asksForConsent)
+            } catch is CancellationError {
+                // Cancelled here, replaced by a newer sign-in, or the plugin was turned off.
+            } catch {
+                message = error.localizedDescription
+            }
+            finishChatGPTActivity(message: message)
+            showsPlanConfirmation = plugin.takePlanConfirmation()
+            refreshLLMModels(showStatus: false)
+        }
+    }
+
+    private func signOutOfChatGPT() {
+        chatGPTActivity = .signingOut
+        chatGPTMessage = nil
+        Task {
+            var message: String?
+            do {
+                if try await !plugin.signOutOfChatGPT() {
+                    message = String(
+                        localized: "Signed out on this Mac, but OpenAI did not confirm it. Also disconnect TypeWhisper in ChatGPT's settings.",
+                        bundle: bundle
+                    )
                 }
             } catch {
-                await MainActor.run {
-                    oauthBusy = false
-                    oauthErrorMessage = error.localizedDescription
-                }
+                message = error.localizedDescription
             }
+            finishChatGPTActivity(message: message)
         }
     }
 
-    private func importCodexLogin() {
-        oauthErrorMessage = nil
-        oauthStatusMessage = nil
-
-        do {
-            try plugin.importCodexLogin()
-            oauthStatusMessage = String(localized: "Imported your existing Codex login.", bundle: bundle)
-            selectedLLMModel = plugin.selectedLLMModelId ?? plugin.supportedModels.first?.id ?? ""
-            syncReasoningEffortWithSelectedModel()
-            refreshLLMModels(showStatus: false)
-        } catch {
-            oauthErrorMessage = error.localizedDescription
-        }
+    private func finishChatGPTActivity(message: String?) {
+        chatGPTActivity = nil
+        chatGPTMessage = message
+        chatGPTStatus = plugin.chatGPT.status
+        selectedLLMModel = plugin.selectedLLMModelId ?? plugin.supportedModels.first?.id ?? ""
+        syncReasoningEffortWithSelectedModel()
     }
     #endif
-}
-
-// MARK: - Utilities
-
-private struct URLSearchParams {
-    let values: [String: String]
-
-    init(_ values: [String: String]) {
-        self.values = values
-    }
-
-    var data: Data {
-        var components = URLComponents()
-        components.queryItems = values.map { URLQueryItem(name: $0.key, value: $0.value) }
-        return Data((components.percentEncodedQuery ?? "").utf8)
-    }
-}
-
-private extension Data {
-    init?(base64URLString: String) {
-        var normalized = base64URLString
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-
-        let remainder = normalized.count % 4
-        if remainder != 0 {
-            normalized += String(repeating: "=", count: 4 - remainder)
-        }
-
-        self.init(base64Encoded: normalized)
-    }
-
-    func base64URLEncodedString() -> String {
-        base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
 }

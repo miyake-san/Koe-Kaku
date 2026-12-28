@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 @testable import TypeWhisper
-import TypeWhisperPluginSDK
+@_spi(Testing) import TypeWhisperPluginSDK
 
 @MainActor
 final class PromptProcessingModelResolutionTests: XCTestCase {
@@ -355,6 +355,100 @@ final class PromptProcessingModelResolutionTests: XCTestCase {
         XCTAssertTrue(service.isFirstLLMFallback(local))
     }
 
+    /// OpenAI allows the user's ChatGPT plan for TypeWhisper, not for programs that call its API.
+    func testOtherProgramsDoNotUseAPersonalPlan() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory(prefix: "PersonalPlan")
+        defer { TestSupport.remove(directory) }
+        let previousManager = PluginManager.shared
+        defer { PluginManager.shared = previousManager }
+        let suiteName = "PromptProcessingModelResolutionTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let plan = PersonalPlanTestLLM()
+        let other = PageSelectionTestLLM()
+        let manager = PluginManager(appSupportDirectory: directory)
+        manager.loadedPlugins = [
+            (plan as TypeWhisperPlugin, PersonalPlanTestLLM.pluginId),
+            (other, PageSelectionTestLLM.pluginId),
+        ].map { instance, id in
+            LoadedPlugin(
+                manifest: PluginManifest(id: id, name: id, version: "1.0.0", principalClass: "Test", categories: ["llm"], locality: "cloud"),
+                instance: instance,
+                bundle: Bundle.main,
+                sourceURL: directory,
+                isEnabled: true
+            )
+        }
+        PluginManager.shared = manager
+        let service = PromptProcessingService(userDefaults: defaults)
+        service.fallbackPriorityList.forEach(service.removeLLMFallback)
+        service.addLLMFallback(providerId: plan.llmProviderId)
+        func process(providerId: String?, isForOtherProgram: Bool) async throws -> String {
+            try await service.processWorkflow(
+                prompt: "Fix", text: "hello", providerOverride: providerId, cloudModelOverride: nil,
+                temperatureDirective: .inheritProviderSetting, isForOtherProgram: isForOtherProgram
+            )
+        }
+
+        XCTAssertTrue(service.usesPersonalPlan(plan.llmProviderId))
+        XCTAssertFalse(service.usesPersonalPlan(other.llmProviderId))
+        for providerId in [plan.llmProviderId, nil] {
+            let own = try await process(providerId: providerId, isForOtherProgram: false)
+            XCTAssertEqual(own, "plan")
+            do {
+                _ = try await process(providerId: providerId, isForOtherProgram: true)
+                XCTFail("Expected the plan to be refused")
+            } catch is PersonalLLMPlanRefusal {}
+        }
+
+        // The next provider in the list answers instead.
+        service.addLLMFallback(providerId: other.llmProviderId)
+        let answer = try await process(providerId: nil, isForOtherProgram: true)
+        XCTAssertNotEqual(answer, "plan")
+
+        // The user switches to the plan while the provider before it works on the prompt.
+        plan.usesPlan = false
+        service.fallbackPriorityList.forEach(service.removeLLMFallback)
+        service.addLLMFallback(providerId: other.llmProviderId)
+        service.addLLMFallback(providerId: plan.llmProviderId)
+        other.onProcess = {
+            plan.usesPlan = true
+            throw URLError(.notConnectedToInternet)
+        }
+        do {
+            _ = try await process(providerId: nil, isForOtherProgram: true)
+            XCTFail("Expected no answer from the plan")
+        } catch let error as LLMFallbackExhaustedError {
+            XCTAssertEqual(error.failures.count, 2)
+        }
+        let ownAnswer = try await process(providerId: nil, isForOtherProgram: false)
+        XCTAssertEqual(ownAnswer, "plan")
+
+        // The user switches to the plan after the app has chosen the provider.
+        plan.usesPlan = false
+        plan.onProcess = { plan.usesPlan = true }
+        do {
+            _ = try await process(providerId: plan.llmProviderId, isForOtherProgram: true)
+            XCTFail("Expected the plan to be refused")
+        } catch is PersonalLLMPlanRefusal {}
+        plan.onProcess = {}
+
+        // With an API key, the same provider is open to other programs.
+        plan.usesPlan = false
+        let withKey = try await process(providerId: plan.llmProviderId, isForOtherProgram: true)
+        XCTAssertEqual(withKey, "plan")
+
+        // A sign-in that ended says so instead of asking for an API key.
+        plan.available = false
+        do {
+            _ = try await process(providerId: plan.llmProviderId, isForOtherProgram: false)
+            XCTFail("Expected the provider to be unavailable")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Sign in again.")
+        }
+    }
+
     func testEmptyFallbackListThrowsAggregateErrorWithoutAttempts() async throws {
         let suiteName = "PromptProcessingModelResolutionTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -435,6 +529,7 @@ final class PromptProcessingPrewarmTests: XCTestCase {
 private final class PageSelectionTestLLM: NSObject, LLMProviderPlugin, LLMModelSelectable, @unchecked Sendable {
     static let pluginId = "com.typewhisper.tests.page-selection"
     static let pluginName = "Page Selection LLM"
+    var onProcess: () throws -> Void = {}
     var preferred: String?
     var recommended: String?
     var available = true
@@ -448,7 +543,35 @@ private final class PageSelectionTestLLM: NSObject, LLMProviderPlugin, LLMModelS
     @objc var defaultModelId: String? { recommended }
     func activate(host: HostServices) {}
     func deactivate() {}
-    func process(systemPrompt: String, userText: String, model: String?) async throws -> String { userText }
+    func process(systemPrompt: String, userText: String, model: String?) async throws -> String {
+        try onProcess()
+        return userText
+    }
+}
+
+private final class PersonalPlanTestLLM: NSObject, LLMProviderPlugin, PluginAuthRoleStatusProviding, @unchecked Sendable {
+    static let pluginId = "com.typewhisper.tests.personal-plan"
+    static let pluginName = "Personal Plan LLM"
+    var usesPlan = true
+    var available = true
+    var onProcess: () -> Void = {}
+
+    required override init() {}
+
+    var providerName: String { Self.pluginName }
+    var isAvailable: Bool { available }
+    var supportedModels: [PluginModelInfo] { [] }
+    @objc func usesPersonalLLMPlan() -> NSNumber { NSNumber(value: usesPlan) }
+    func authStatus(for role: PluginAuthRole) -> PluginAuthRoleStatus {
+        available ? .available : .unavailable(reason: "Sign in again.")
+    }
+    func activate(host: HostServices) {}
+    func deactivate() {}
+    func process(systemPrompt: String, userText: String, model: String?) async throws -> String {
+        onProcess()
+        if usesPlan, PluginLLMRequestOrigin.isOtherProgram { throw PluginPersonalPlanRefusal() }
+        return "plan"
+    }
 }
 
 /// A local plugin that still serves model "a" after a switch to "b" was cancelled.
@@ -467,4 +590,124 @@ private final class LocalPageSelectionTestLLM: NSObject, LLMProviderPlugin, LLMM
     func activate(host: HostServices) {}
     func deactivate() {}
     func process(systemPrompt: String, userText: String, model: String?) async throws -> String { userText }
+}
+
+/// While a dictation records, the host connects to the cloud servers the last one used.
+@MainActor
+final class CloudConnectionPreparationTests: XCTestCase {
+    func testDictationConnectsToTheServersOfTheLastOneWhileItRecords() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory(prefix: "CloudConnectionPreparation")
+        let previousManager = PluginManager.shared
+        let suiteName = "CloudConnectionPreparationTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let session = RecordingHTTPSession()
+        PluginHTTPClient.configureForTesting { _ in session }
+        let previousEngine = UserDefaults.standard.string(forKey: UserDefaultsKeys.selectedEngine)
+        addTeardownBlock { @MainActor in
+            if let previousEngine {
+                UserDefaults.standard.set(previousEngine, forKey: UserDefaultsKeys.selectedEngine)
+            } else {
+                UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.selectedEngine)
+            }
+            PluginHTTPClient.resetTestingHooks()
+            PluginManager.shared = previousManager
+            defaults.removePersistentDomain(forName: suiteName)
+            TestSupport.remove(directory)
+        }
+        let plugin = CloudServerPlugin()
+        let manager = PluginManager(appSupportDirectory: directory)
+        manager.loadedPlugins = [
+            LoadedPlugin(
+                manifest: PluginManifest(
+                    id: CloudServerPlugin.pluginId, name: CloudServerPlugin.pluginName, version: "1.0.0",
+                    principalClass: "CloudServerPlugin", categories: ["transcription", "llm"], locality: "cloud"
+                ),
+                instance: plugin,
+                bundle: Bundle.main,
+                sourceURL: directory,
+                isEnabled: true
+            )
+        ]
+        PluginManager.shared = manager
+        let modelManager = ModelManagerService()
+        modelManager.selectProvider(plugin.providerId)
+        addTeardownBlock { @MainActor in modelManager.endDictationModelPrewarm() }
+        let prompts = PromptProcessingService(userDefaults: defaults)
+
+        _ = try await modelManager.transcribe(
+            audioSamples: [Float](repeating: 0.1, count: 16_000), languageSelection: .auto, task: .transcribe
+        )
+        _ = try await prompts.process(
+            prompt: "Fix the text", text: "hello", providerOverride: plugin.llmProviderId, skipMemoryInjection: true
+        )
+        XCTAssertEqual(session.requests, ["POST https://speech.example.test/v1", "POST https://llm.example.test/v1"])
+
+        modelManager.beginDictationModelPrewarm()
+        try await waitForRequest("HEAD https://speech.example.test/", in: session)
+        prompts.prewarmWorkflowLLMProvider(providerOverride: plugin.llmProviderId)
+        try await waitForRequest("HEAD https://llm.example.test/", in: session)
+        XCTAssertEqual(session.requests.count, 4)
+    }
+
+    private func waitForRequest(_ request: String, in session: RecordingHTTPSession) async throws {
+        for _ in 0..<300 where !session.requests.contains(request) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(session.requests.contains(request), "\(request) is missing in \(session.requests)")
+    }
+}
+
+private final class RecordingHTTPSession: PluginHTTPClientSession, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+    var requests: [String] { lock.withLock { recorded } }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url!
+        lock.withLock { recorded.append("\(request.httpMethod ?? "GET") \(url.absoluteString)") }
+        return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+
+    func finishTasksAndInvalidate() {}
+}
+
+/// A cloud plugin that transcribes on one server and processes text on another.
+private final class CloudServerPlugin: NSObject, TranscriptionEnginePlugin, LLMProviderPlugin, @unchecked Sendable {
+    static let pluginId = "com.typewhisper.tests.cloud-server"
+    static let pluginName = "Cloud Server"
+
+    required override init() {}
+
+    var providerId: String { "cloud-server" }
+    var providerDisplayName: String { Self.pluginName }
+    var isConfigured: Bool { true }
+    var transcriptionModels: [PluginModelInfo] { [PluginModelInfo(id: "speech", displayName: "Speech")] }
+    var selectedModelId: String? { "speech" }
+    var supportsTranslation: Bool { false }
+    var supportedLanguages: [String] { ["en"] }
+    var providerName: String { Self.pluginName }
+    var isAvailable: Bool { true }
+    var supportedModels: [PluginModelInfo] { [PluginModelInfo(id: "chat", displayName: "Chat")] }
+
+    func activate(host: HostServices) {}
+    func deactivate() {}
+    func selectModel(_ modelId: String) {}
+
+    func transcribe(
+        audio: AudioData, language: String?, translate: Bool, prompt: String?
+    ) async throws -> PluginTranscriptionResult {
+        try await post(to: "https://speech.example.test/v1")
+        return PluginTranscriptionResult(text: "hello", detectedLanguage: "en")
+    }
+
+    func process(systemPrompt: String, userText: String, model: String?) async throws -> String {
+        try await post(to: "https://llm.example.test/v1")
+        return userText
+    }
+
+    private func post(to url: String) async throws {
+        var request = URLRequest(url: URL(string: url)!)
+        request.httpMethod = "POST"
+        _ = try await PluginHTTPClient.data(for: request)
+    }
 }

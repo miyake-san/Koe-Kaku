@@ -1,26 +1,26 @@
 Trascrizione vocale privata per il tuo Mac.
 
-TypeWhisper trasforma la tua voce in testo in qualsiasi app del Mac. Premi una scorciatoia, parla e il testo compare dove stai scrivendo. Trascrivi con modelli di IA sul dispositivo o con provider cloud facoltativi e trasforma il risultato in testo pronto con i tuoi workflow.
+TypeWhisper trasforma la tua voce in testo in qualsiasi app del Mac. Premi una scorciatoia, parla e incolla il testo dove stai scrivendo. Trascrivi con modelli di IA sul dispositivo o con provider cloud facoltativi e trasforma il risultato in testo pronto con i tuoi workflow.
 
 DETTA OVUNQUE
 
 • Avvia la dettatura con una scorciatoia globale, in modalità push-to-talk, attiva/disattiva o entrambe
-• Inserisci il testo nell’app in primo piano o copialo negli appunti
+• Quando fermi la dettatura, il testo è negli appunti, pronto da incollare con ⌘V
 • Guarda le tue parole mentre parli con la trascrizione in tempo reale
-• Incolla di nuovo l’ultima dettatura o scegline una tra le più recenti
+• Copia di nuovo l’ultima dettatura o scegline una tra le più recenti
 
 SUL DISPOSITIVO O NEL CLOUD
 
-• Trascrivi sul Mac con WhisperKit, Parakeet, Qwen3 ASR o Apple Speech
+• Trascrivi sul Mac con WhisperKit, Parakeet, Cohere Transcribe, Qwen3 ASR o Apple Speech
 • Se vuoi, usa motori cloud come OpenAI, Groq, Deepgram, ElevenLabs, AssemblyAI, Gemini, Soniox o Speechmatics con la tua chiave API
 • Scegli motori, lingue e modelli per ogni workflow
 
 WORKFLOW E SCRITTURA CON L’IA
 
-• Ripulisci, riscrivi, riassumi o traduci il testo dettato prima che venga inserito
+• Ripulisci, riscrivi, riassumi o traduci il testo dettato prima di incollarlo
 • Esegui i workflow automaticamente in app specifiche
 • Usa Apple Intelligence, un modello linguistico locale o provider come Claude, OpenAI, Gemini e OpenRouter
-• Riscrivi il testo selezionato dalla palette dei prompt
+• Copia un testo e riscrivilo dalla palette dei prompt
 • Traduci sul Mac con Apple Traduci
 
 LE TUE PAROLE, A MODO TUO
@@ -41,6 +41,7 @@ TYPEWHISPER PREMIUM
 • Rilevamento degli interlocutori: scopri chi ha detto cosa nelle registrazioni e nei file trascritti, con il rilevamento eseguito sul Mac
 • Sincronizzazione cloud: mantieni dizionario e frammenti sincronizzati tra i tuoi dispositivi tramite iCloud o una cartella a tua scelta
 • iPhone e iPad: detta e scrivi su iPhone o iPad con i modelli e i workflow di questo Mac
+• Cohere Transcribe: detta con il motore proprio di TypeWhisper per Cohere Transcribe 2, sul tuo Mac con Apple silicon e macOS 26
 
 Premium è un acquisto universale: acquistalo una volta su Mac, iPhone o iPad e usalo su tutti questi dispositivi con lo stesso Account Apple.
 
@@ -50,6 +51,6 @@ PRIMA DI TUTTO LA PRIVACY
 • I provider cloud sono facoltativi e vengono usati solo se li configuri
 • Nessuna pubblicità o tracciamento di terze parti
 
-Dettatura, modelli sul dispositivo, workflow, dizionario e frammenti funzionano senza account o abbonamento. Alcuni modelli richiedono un Mac con chip Apple, il download di un modello o una connessione Internet. I provider cloud richiedono le tue credenziali. Per inserire testo in altre app, TypeWhisper usa l’autorizzazione Accessibilità, che è facoltativa; senza di essa copia il testo negli appunti.
+Dettatura, modelli sul dispositivo, workflow, dizionario e frammenti funzionano senza account o abbonamento. Alcuni modelli richiedono un Mac con chip Apple, il download di un modello o una connessione Internet. I provider cloud richiedono le tue credenziali. TypeWhisper copia la dettatura negli appunti e tu la incolli con ⌘V.
 
 Termini di utilizzo (EULA): https://www.apple.com/legal/internet-services/itunes/dev/stdeula/

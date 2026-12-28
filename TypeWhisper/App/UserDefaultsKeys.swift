@@ -71,6 +71,8 @@ enum UserDefaultsKeys {
 
     // MARK: - Model / Engine
     static let selectedEngine = "selectedEngine"
+    /// The selected engine's id once it was seen to be local; see `ModelManagerService.restoreProviderSelection()`.
+    static let selectedLocalEngine = "selectedLocalEngine"
     static let selectedModelId = "selectedModelId"
     static let loadedModelIds = "loadedModelIds"
     static let modelAutoUnloadSeconds = "modelAutoUnloadSeconds"
@@ -136,6 +138,8 @@ enum UserDefaultsKeys {
     // MARK: - Calendar Meeting Automation (machine-local; intentionally not synced/exported)
     static let calendarMeetingStartMode = "calendarMeetingStartMode"
     static let calendarMeetingAutoStopEnabled = "calendarMeetingAutoStopEnabled"
+    /// Seconds the stop warning runs before an automatic stop; one of the configuration's choices.
+    static let calendarMeetingAutoStopCountdownSeconds = "calendarMeetingAutoStopCountdownSeconds"
     /// Off records meetings without countdowns or the Recorder indicator (#1079). Default on.
     static let calendarMeetingShowsIndicator = "calendarMeetingShowsIndicator"
     /// Name the user gave their own microphone speaker; empty means "Me".
@@ -186,6 +190,7 @@ enum UserDefaultsKeys {
     static let stripFinalPeriodFromStandaloneValuesEnabled = "stripFinalPeriodFromStandaloneValuesEnabled"
     static let greetingCommaRemovalEnabled = "greetingCommaRemovalEnabled"
     static let greetingLineBreaksEnabled = "greetingLineBreaksEnabled"
+    static let automaticParagraphsEnabled = "automaticParagraphsEnabled"
     static let transcriptionNumberNormalizationEnabled = "transcriptionNumberNormalizationEnabled"
     static let transcriptionNumberNormalizationMinimumValue = "transcriptionNumberNormalizationMinimumValue"
     static let dictationPunctuationProfiles = "dictationPunctuationProfiles"

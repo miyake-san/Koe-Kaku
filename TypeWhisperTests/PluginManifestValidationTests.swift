@@ -43,7 +43,7 @@ final class PluginManifestValidationTests: XCTestCase {
                 PluginSDKCompatibility.isCompatible(manifestVersion: manifest.sdkCompatibilityVersion, isBundled: false),
                 manifestURL.lastPathComponent
             )
-            let importPlugins = ["com.typewhisper.canary", "com.typewhisper.qwen3", "com.typewhisper.granite", "com.typewhisper.voxtral", "com.typewhisper.parakeet"]
+            let importPlugins = ["com.typewhisper.canary", "com.typewhisper.qwen3", "com.typewhisper.granite", "com.typewhisper.voxtral", "com.typewhisper.parakeet", "com.typewhisper.whisperkit"]
             if importPlugins.contains(manifest.id) {
                 XCTAssertEqual(manifest.sdkCompatibilityVersion, PluginSDKCompatibility.modelImportVersion)
             }
@@ -88,6 +88,33 @@ final class PluginManifestValidationTests: XCTestCase {
         for manifestURL in manifestURLs {
             let manifest = try JSONDecoder().decode(PluginManifest.self, from: Data(contentsOf: manifestURL))
             XCTAssertEqual(manifest.resolvedLocality, expected[manifest.id] ?? .cloud, manifest.id)
+        }
+    }
+
+    /// The link sits in the text, so a translation without it would lose it unnoticed.
+    func testHuggingFaceTokenHintsLinkToTheForwardingPageInEveryLanguage() throws {
+        let slugs = [
+            "CanaryPlugin": "canary-asr", "CohereLocalPlugin": "cohere-local", "GigaAMPlugin": "gigaam",
+            "GranitePlugin": "granite", "LlamaCppPlugin": "local-llm-llamacpp", "LocalLLMPlugin": "local-llm-mlx",
+            "ParakeetPlugin": "parakeet", "Qwen3Plugin": "qwen3-asr", "SOVTranscribePlugin": "sov-transcribe",
+            "SupertonicPlugin": "supertonic", "VoxtralPlugin": "voxtral", "WhisperKitPlugin": "whisperkit",
+        ]
+        for (plugin, slug) in slugs {
+            let catalogURL = TestSupport.repoRoot
+                .appendingPathComponent("TypeWhisperPluginSDK/Plugins/\(plugin)/Localizable.xcstrings")
+            let catalog = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any],
+                plugin
+            )
+            let strings = try XCTUnwrap(catalog["strings"] as? [String: [String: Any]], plugin)
+            let link = "[huggingface.co/settings/tokens](https://app.typewhisper.com/go/api-key/\(slug))"
+            let hint = try XCTUnwrap(strings.first { $0.key.contains(link) }, plugin)
+            let localizations = try XCTUnwrap(hint.value["localizations"] as? [String: [String: Any]], plugin)
+            XCTAssertTrue(localizations.keys.contains("de"), plugin)
+            for (language, localization) in localizations {
+                let value = (localization["stringUnit"] as? [String: Any])?["value"] as? String
+                XCTAssertTrue(value?.contains(link) == true, "\(plugin) \(language)")
+            }
         }
     }
 
@@ -137,6 +164,111 @@ final class PluginManifestValidationTests: XCTestCase {
         }
     }
 
+    /// Every slug here needs a target on app.typewhisper.com, so a new plugin with a provider's key
+    /// has to be added here and there.
+    func testPluginsWithAProviderKeyOpenItsForwardingPage() throws {
+        let expectedSlugs = [
+            "com.minerale.mistralai": "mistral", "com.typewhisper.assemblyai": "assemblyai",
+            "com.typewhisper.cartesia": "cartesia", "com.typewhisper.claude": "claude",
+            "com.typewhisper.cohere": "cohere", "com.typewhisper.deepgram": "deepgram",
+            "com.typewhisper.elevenlabs": "elevenlabs", "com.typewhisper.fireworks": "fireworks",
+            "com.typewhisper.fish-audio": "fish-audio", "com.typewhisper.gemini": "gemini",
+            "com.typewhisper.gladia": "gladia", "com.typewhisper.google-cloud-stt": "google-cloud-stt",
+            "com.typewhisper.groq": "groq", "com.typewhisper.linear": "linear",
+            "com.typewhisper.memory.openai-vector": "openai-vector-memory", "com.typewhisper.meta": "meta",
+            "com.typewhisper.microsoft-ai": "microsoft-ai", "com.typewhisper.openai": "openai",
+            "com.typewhisper.reson8": "reson8", "com.typewhisper.smallest-pulse": "smallest-pulse",
+            "com.typewhisper.soniox": "soniox", "com.typewhisper.speechify": "speechify",
+            "com.typewhisper.speechmatics": "speechmatics", "com.typewhisper.xai": "xai-grok",
+            "com.typewhisper.zoom": "zoom",
+        ]
+        // MemPalace runs on the user's own server. SaluteSpeech links to Sber's own setup guide instead.
+        let withoutPage: Set<String> = ["com.mempalace.memory", "com.typewhisper.sber-salutespeech"]
+        let manifestURLs = try FileManager.default.contentsOfDirectory(
+            at: TestSupport.repoRoot.appendingPathComponent("TypeWhisperPluginSDK/Plugins"),
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        )
+        .map { $0.appendingPathComponent("manifest.json") }
+        .filter { FileManager.default.fileExists(atPath: $0.path) }
+
+        var slugs: [String: String] = [:]
+        for manifestURL in manifestURLs {
+            let manifest = try JSONDecoder().decode(PluginManifest.self, from: Data(contentsOf: manifestURL))
+            let url = PluginAPIKeyPage.url(
+                pluginId: manifest.id,
+                requiresAPIKey: manifest.requiresAPIKey == true,
+                registryDetailsURL: nil,
+                manifestDetailsURL: manifest.detailsURL
+            )
+            slugs[manifest.id] = url?.absoluteString.replacingOccurrences(
+                of: "https://app.typewhisper.com/go/api-key/",
+                with: ""
+            )
+            if manifest.requiresAPIKey == true, url == nil {
+                XCTAssertTrue(
+                    withoutPage.contains(manifest.id) || PluginAPIKeyPage.pluginIDsWithOwnLink.contains(manifest.id),
+                    manifest.id
+                )
+            }
+        }
+
+        XCTAssertEqual(slugs, expectedSlugs)
+    }
+
+    func testPluginsWithTheirOwnKeyLinkOpenTheForwardingPage() throws {
+        let sources = [
+            "com.typewhisper.cerebras": ("CerebrasPlugin", "cerebras"),
+            "com.typewhisper.openrouter": ("OpenRouterPlugin", "openrouter"),
+            "com.typewhisper.vercel-ai-gateway": ("VercelAIGatewayPlugin", "vercel-ai-gateway"),
+        ]
+        XCTAssertEqual(Set(sources.keys), PluginAPIKeyPage.pluginIDsWithOwnLink)
+        for (name, slug) in sources.values {
+            let source = try String(
+                contentsOf: TestSupport.repoRoot.appendingPathComponent("TypeWhisperPluginSDK/Plugins/\(name)/\(name).swift"),
+                encoding: .utf8
+            )
+            XCTAssertTrue(source.contains("\"https://app.typewhisper.com/go/api-key/\(slug)\""), name)
+            XCTAssertTrue(source.contains("Link(String(localized: \"Get API Key\""), name)
+        }
+    }
+
+    func testAPIKeyPageComesFromTheAddOnPage() {
+        func slug(registry: String? = nil, manifest: String? = nil, requiresAPIKey: Bool = true) -> String? {
+            PluginAPIKeyPage.url(
+                pluginId: "com.example.provider",
+                requiresAPIKey: requiresAPIKey,
+                registryDetailsURL: registry,
+                manifestDetailsURL: manifest
+            )?.absoluteString
+        }
+        let page = "https://app.typewhisper.com/go/api-key/example"
+
+        XCTAssertEqual(slug(manifest: "https://www.typewhisper.com/addons/example/"), page)
+        XCTAssertEqual(slug(manifest: "https://typewhisper.com/addons/example"), page)
+        XCTAssertEqual(slug(manifest: "https://www.typewhisper.com/de/addons/example/macos/"), page)
+        XCTAssertEqual(slug(registry: "https://www.typewhisper.com/addons/example/"), page)
+        // An older installed version may still name another page.
+        XCTAssertEqual(
+            slug(
+                registry: "https://www.typewhisper.com/addons/example/",
+                manifest: "https://www.typewhisper.com/addons/old-example/"
+            ),
+            page
+        )
+        XCTAssertEqual(
+            slug(registry: "https://example.com/docs", manifest: "https://www.typewhisper.com/addons/example/"),
+            page
+        )
+
+        XCTAssertNil(slug(manifest: "https://www.typewhisper.com/addons/example/", requiresAPIKey: false))
+        XCTAssertNil(slug())
+        XCTAssertNil(slug(manifest: "https://example.com/addons/example/"))
+        XCTAssertNil(slug(manifest: "https://typewhisper.com.example.com/addons/example/"))
+        XCTAssertNil(slug(manifest: "https://www.typewhisper.com/addons/"))
+        XCTAssertNil(slug(manifest: "https://www.typewhisper.com/addons/..%2Fexample/"))
+    }
+
     func testAppleSiliconOnlyPluginsDeclareArm64Compatibility() throws {
         let manifestPaths = [
             "TypeWhisperPluginSDK/Plugins/WhisperKitPlugin/manifest.json",
@@ -158,7 +290,7 @@ final class PluginManifestValidationTests: XCTestCase {
 
     func testSourceFootageProgressPluginsDeclareCapability() throws {
         let manifestExpectations = [
-            ("TypeWhisperPluginSDK/Plugins/WhisperKitPlugin/manifest.json", "1.8.0"),
+            ("TypeWhisperPluginSDK/Plugins/WhisperKitPlugin/manifest.json", "1.9.1"),
             ("TypeWhisperPluginSDK/Plugins/ParakeetPlugin/manifest.json", "1.8.2"),
             ("TypeWhisperPluginSDK/Plugins/SonioxPlugin/manifest.json", "1.8.0"),
         ]
@@ -181,16 +313,16 @@ final class PluginManifestValidationTests: XCTestCase {
         XCTAssertTrue(manifest.supportsCapability(.liveDictation))
     }
 
-    func testWhisperKitPlugin131RequiresHost18ForTheTransientModelSelection() throws {
+    func testWhisperKitPlugin140RequiresHost191ForModelImportFromFolders() throws {
         let manifestURL = TestSupport.repoRoot.appendingPathComponent(
             "TypeWhisperPluginSDK/Plugins/WhisperKitPlugin/manifest.json"
         )
         let data = try Data(contentsOf: manifestURL)
         let manifest = try JSONDecoder().decode(PluginManifest.self, from: data)
 
-        XCTAssertEqual(manifest.version, "1.3.1")
-        XCTAssertEqual(manifest.minHostVersion, "1.8.0")
-        XCTAssertEqual(manifest.sdkCompatibilityVersion, PluginSDKCompatibility.currentVersion)
+        XCTAssertEqual(manifest.version, "1.4.0")
+        XCTAssertEqual(manifest.minHostVersion, "1.9.1")
+        XCTAssertEqual(manifest.sdkCompatibilityVersion, PluginSDKCompatibility.modelImportVersion)
         XCTAssertEqual(manifest.supportedArchitectures, ["arm64"])
     }
 
@@ -237,13 +369,14 @@ final class PluginManifestValidationTests: XCTestCase {
         XCTAssertEqual(manifest.sdkCompatibilityVersion, PluginSDKCompatibility.currentVersion)
     }
 
-    func testOpenAIPlugin151RequiresHost183AndDeclaresCloudHosting() throws {
+    func testOpenAIPlugin161RequiresHost191AndDeclaresCloudHosting() throws {
         let manifestURL = TestSupport.repoRoot.appendingPathComponent("TypeWhisperPluginSDK/Plugins/OpenAIPlugin/manifest.json")
         let data = try Data(contentsOf: manifestURL)
         let manifest = try JSONDecoder().decode(PluginManifest.self, from: data)
 
-        XCTAssertEqual(manifest.version, "1.5.1")
-        XCTAssertEqual(manifest.minHostVersion, "1.8.3")
+        XCTAssertEqual(manifest.version, "1.6.1")
+        // Earlier hosts pass prompts from other programs to the ChatGPT plan, which OpenAI does not allow.
+        XCTAssertEqual(manifest.minHostVersion, "1.9.1")
         XCTAssertEqual(manifest.sdkCompatibilityVersion, PluginSDKCompatibility.currentVersion)
         XCTAssertEqual(manifest.hosting, .cloud)
         XCTAssertEqual(manifest.requiresAPIKey, false)
@@ -251,14 +384,14 @@ final class PluginManifestValidationTests: XCTestCase {
         XCTAssertEqual(manifest.resolvedCategoryIdentifiers, ["transcription", "llm", "tts"])
     }
 
-    func testSonioxPlugin1215RequiresCompatibleHost18() throws {
+    func testSonioxPlugin1216RequiresCompatibleHost18() throws {
         let manifestURL = TestSupport.repoRoot.appendingPathComponent(
             "TypeWhisperPluginSDK/Plugins/SonioxPlugin/manifest.json"
         )
         let data = try Data(contentsOf: manifestURL)
         let manifest = try JSONDecoder().decode(PluginManifest.self, from: data)
 
-        XCTAssertEqual(manifest.version, "1.2.15")
+        XCTAssertEqual(manifest.version, "1.2.16")
         XCTAssertEqual(manifest.minHostVersion, "1.8.0")
         XCTAssertEqual(manifest.sdkCompatibilityVersion, PluginSDKCompatibility.currentVersion)
     }
@@ -3469,6 +3602,93 @@ final class PluginArchitectureCompatibilityTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: UserDefaultsKeys.selectedEngine), "mock-compatible")
     }
 
+    func testLocalEngineIsNotReplacedByACloudEngine() throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(appSupportDirectory) }
+        let restoreSelection = Self.overrideSavedEngine("mock-switchable")
+        defer { restoreSelection() }
+
+        for other in [PluginLocality.cloud, .configurable, nil] {
+            let switchable = MockSwitchableTranscriptionPlugin()
+            PluginManager.shared = PluginManager(appSupportDirectory: appSupportDirectory)
+            PluginManager.shared.loadedPlugins = [
+                Self.loadedPlugin(MockTranscriptionPlugin(), id: "com.typewhisper.mock.compatible",
+                                  directory: appSupportDirectory, locality: other),
+                Self.loadedPlugin(switchable, id: "com.typewhisper.mock.switchable",
+                                  directory: appSupportDirectory, locality: .local),
+            ]
+            let modelManager = ModelManagerService()
+            modelManager.restoreProviderSelection()
+
+            // Dictation keeps the engine and tells why it cannot be used.
+            XCTAssertEqual(modelManager.selectedProviderId, "mock-switchable")
+            XCTAssertFalse(modelManager.canTranscribe)
+            guard case .engineUnavailable(let engineName, let reason)? =
+                    modelManager.transcriptionReadinessError(providerId: modelManager.selectedProviderId) else {
+                return XCTFail("Expected the engine to be reported as unavailable")
+            }
+            XCTAssertEqual(engineName, "Mock Switchable")
+            XCTAssertEqual(reason, "Not ready yet.")
+
+            switchable.isAvailable = true
+            modelManager.restoreProviderSelection()
+            XCTAssertEqual(modelManager.selectedProviderId, "mock-switchable")
+            XCTAssertTrue(modelManager.canTranscribe)
+        }
+    }
+
+    func testAnotherLocalEngineStandsInForALocalEngine() throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(appSupportDirectory) }
+        let restoreSelection = Self.overrideSavedEngine("mock-switchable")
+        defer { restoreSelection() }
+
+        PluginManager.shared = PluginManager(appSupportDirectory: appSupportDirectory)
+        PluginManager.shared.loadedPlugins = [
+            Self.loadedPlugin(MockSwitchableTranscriptionPlugin(), id: "com.typewhisper.mock.switchable",
+                              directory: appSupportDirectory, locality: .local),
+            Self.loadedPlugin(MockTranscriptionPlugin(), id: "com.typewhisper.mock.compatible",
+                              directory: appSupportDirectory, locality: .local),
+        ]
+        let modelManager = ModelManagerService()
+        modelManager.restoreProviderSelection()
+
+        XCTAssertEqual(modelManager.selectedProviderId, "mock-compatible")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: UserDefaultsKeys.selectedEngine), "mock-switchable")
+    }
+
+    func testLocalEngineIsNotReplacedByACloudEngineWhileItsPluginIsGone() throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(appSupportDirectory) }
+        let restoreSelection = Self.overrideSavedEngine("mock-switchable")
+        defer { restoreSelection() }
+
+        let switchable = MockSwitchableTranscriptionPlugin()
+        switchable.isAvailable = true
+        let cloud = Self.loadedPlugin(MockTranscriptionPlugin(), id: "com.typewhisper.mock.compatible",
+                                      directory: appSupportDirectory, locality: .cloud)
+        PluginManager.shared = PluginManager(appSupportDirectory: appSupportDirectory)
+        PluginManager.shared.loadedPlugins = [
+            Self.loadedPlugin(switchable, id: "com.typewhisper.mock.switchable",
+                              directory: appSupportDirectory, locality: .local),
+            cloud,
+        ]
+        let modelManager = ModelManagerService()
+        modelManager.restoreProviderSelection()
+        XCTAssertEqual(modelManager.selectedProviderId, "mock-switchable")
+
+        // An update unloads the old bundle before the new one is registered.
+        PluginManager.shared.unloadPlugin("com.typewhisper.mock.switchable", keepsSavedEngine: true)
+        modelManager.restoreProviderSelection()
+        XCTAssertNil(modelManager.selectedProviderId)
+
+        // So does a launch on which the plugin does not load.
+        let relaunched = ModelManagerService()
+        relaunched.restoreProviderSelection()
+        XCTAssertNil(relaunched.selectedProviderId)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: UserDefaultsKeys.selectedEngine), "mock-switchable")
+    }
+
     func testSavedEngineSurvivesAMomentWithoutAnyEngine() throws {
         let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(appSupportDirectory) }
@@ -3641,12 +3861,14 @@ final class PluginArchitectureCompatibilityTests: XCTestCase {
     private static func overrideSavedEngine(_ providerId: String?) -> () -> Void {
         let key = UserDefaultsKeys.selectedEngine
         let original = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.selectedLocalEngine)
         if let providerId {
             UserDefaults.standard.set(providerId, forKey: key)
         } else {
             UserDefaults.standard.removeObject(forKey: key)
         }
         return {
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.selectedLocalEngine)
             if let original {
                 UserDefaults.standard.set(original, forKey: key)
             } else {
@@ -3655,13 +3877,16 @@ final class PluginArchitectureCompatibilityTests: XCTestCase {
         }
     }
 
-    private static func loadedPlugin(_ instance: some TypeWhisperPlugin, id: String, directory: URL) -> LoadedPlugin {
+    private static func loadedPlugin(
+        _ instance: some TypeWhisperPlugin, id: String, directory: URL, locality: PluginLocality? = nil
+    ) -> LoadedPlugin {
         LoadedPlugin(
             manifest: PluginManifest(
                 id: id,
                 name: id,
                 version: "1.0.0",
-                principalClass: String(describing: type(of: instance))
+                principalClass: String(describing: type(of: instance)),
+                locality: locality?.rawValue
             ),
             instance: instance,
             bundle: Bundle.main,

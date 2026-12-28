@@ -337,10 +337,13 @@ final class DictionaryServiceTests: XCTestCase {
         let batched = try apply(batched: true)
 
         XCTAssertEqual(batched, try apply(batched: false))
-        XCTAssertEqual(batched.count, local.count - 1)
+        XCTAssertEqual(batched.count, local.count)
         XCTAssertEqual(batched.first { $0.original == "TERM-3" }?.updatedAt, Date(timeIntervalSince1970: 20))
         XCTAssertEqual(batched.first { $0.original == "Wrong-7" }?.replacement, "fixed")
-        XCTAssertEqual(batched.filter { $0.original == #"\d+"# }.map(\.replacement), ["number"])
+        // The sync decides whether such an entry means the regex.
+        XCTAssertEqual(
+            Set(batched.filter { $0.original == #"\d+"# }.map { "\($0.replacement ?? "") \($0.isRegex)" }), ["# true", "number false"]
+        )
         XCTAssertTrue(batched.contains { $0.original == "brand-new" })
         XCTAssertFalse(batched.contains { $0.original == "term-5" || $0.original == "wrong-9" })
     }
@@ -760,6 +763,47 @@ final class DictionaryServiceTests: XCTestCase {
     }
 
     @MainActor
+    func testEditingATermKeepsAThresholdOutsideTheSliderRange() throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(directory) }
+        let service = DictionaryService(appSupportDirectory: directory)
+        let viewModel = DictionaryViewModel(dictionaryService: service)
+
+        for (index, stored) in ([0.2, 0.437, 1.0] as [Float]).enumerated() {
+            let name = "Term\(index)"
+            XCTAssertTrue(service.addEntry(type: .term, original: name, ctcMinSimilarity: stored))
+            let entry = try XCTUnwrap(service.entries.first { $0.original == name })
+
+            viewModel.startEditing(entry)
+            viewModel.editCaseSensitive = true
+            viewModel.saveEditing()
+            XCTAssertTrue(entry.caseSensitive, name)
+            XCTAssertEqual(entry.ctcMinSimilarity, stored, name)
+
+            // Another option and back to Advanced without moving the slider changes nothing.
+            viewModel.startEditing(entry)
+            viewModel.editTermBoostingMode = .strong
+            XCTAssertEqual(viewModel.editCtcMinSimilarity, 0.5, name)
+            viewModel.editTermBoostingMode = .advanced
+            XCTAssertEqual(viewModel.editCtcMinSimilarity, stored, name)
+
+            // The slider's own value applies once it moved, also when it moves back to its end.
+            let sliderStart = viewModel.editAdvancedCtcMinSimilarity
+            viewModel.editAdvancedCtcMinSimilarity = 0.6
+            viewModel.editAdvancedCtcMinSimilarity = sliderStart
+            viewModel.saveEditing()
+            XCTAssertEqual(entry.ctcMinSimilarity, Float(sliderStart), name)
+        }
+
+        // The next term starts with the default threshold, not with the last edited one.
+        viewModel.startEditing(try XCTUnwrap(service.entries.first))
+        viewModel.startCreating(type: .term)
+        XCTAssertNil(viewModel.editCtcMinSimilarity)
+        viewModel.editTermBoostingMode = .advanced
+        XCTAssertEqual(viewModel.editCtcMinSimilarity, 0.65)
+    }
+
+    @MainActor
     func testSyncRoundTripPreservesRegexAndDecodesLegacyEntriesAsLiteral() throws {
         let sourceDirectory = try TestSupport.makeTemporaryDirectory()
         let destinationDirectory = try TestSupport.makeTemporaryDirectory()
@@ -783,9 +827,10 @@ final class DictionaryServiceTests: XCTestCase {
         let legacyEntries = try JSONDecoder().decode([UserDataSyncDictionaryEntry].self, from: legacyData)
         XCTAssertFalse(try XCTUnwrap(legacyEntries.first).isRegex)
         XCTAssertFalse(try XCTUnwrap(legacyEntries.first).isRegexFieldPresent)
+        // An entry without the field is a literal of its own here. The sync resolves changes of a regex.
         try destination.applyUserDataSyncMutations(legacyEntries.map(UserDataSyncMutation.upsertDictionary))
         XCTAssertEqual(destination.applyCorrections(to: "Code 123"), "Code #")
-        XCTAssertEqual(destination.entries.count, 1)
+        XCTAssertEqual(destination.entries.count, 2)
 
         legacyJSON[0]["isRegex"] = false
         let literalEntries = try JSONDecoder().decode([UserDataSyncDictionaryEntry].self, from: JSONSerialization.data(withJSONObject: legacyJSON))

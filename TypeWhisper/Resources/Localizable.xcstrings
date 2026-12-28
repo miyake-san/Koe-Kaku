@@ -1170,6 +1170,118 @@
         }
       }
     },
+    "The clipboard content is private and is not used. Copy other text first." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Содержимое буфера обмена конфиденциально и не используется. Сначала скопируйте другой текст."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El contenido del portapapeles es confidencial y no se utiliza. Primero copia otro texto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードの内容は機密情報のため、使用されません。先に別のテキストをコピーしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板内容为机密信息，不会被使用。请先复制其他文本。"
+          }
+        }
+      }
+    },
+    "The clipboard content is private and is not used. Copy other text, or choose a recent transcription to insert." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Содержимое буфера обмена конфиденциально и не используется. Скопируйте другой текст или выберите недавнюю расшифровку для вставки."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El contenido del portapapeles es confidencial y no se utiliza. Copia otro texto o elige una transcripción reciente para insertarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードの内容は機密情報のため、使用されません。別のテキストをコピーするか、挿入する最近の文字起こしを選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板内容为机密信息，不会被使用。请复制其他文本，或选择要插入的最近转录。"
+          }
+        }
+      }
+    },
+    "The clipboard content is private and is not used. Select some text first." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Содержимое буфера обмена конфиденциально и не используется. Сначала выделите текст."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El contenido del portapapeles es confidencial y no se utiliza. Primero selecciona algo de texto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードの内容は機密情報のため、使用されません。先にテキストを選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板内容为机密信息，不会被使用。请先选择一些文本。"
+          }
+        }
+      }
+    },
+    "The clipboard content is private and is not used. Select some text, or choose a recent transcription to insert." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Содержимое буфера обмена конфиденциально и не используется. Выделите текст или выберите недавнюю расшифровку для вставки."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El contenido del portapapeles es confidencial y no se utiliza. Selecciona texto o elige una transcripción reciente para insertarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードの内容は機密情報のため、使用されません。テキストを選択するか、挿入する最近の文字起こしを選択してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板内容为机密信息，不会被使用。请选择一些文本，或选择要插入的最近转录。"
+          }
+        }
+      }
+    },
     "The private iCloud sync helper is unavailable." : {
       "localizations" : {
         "ru" : {
@@ -5988,6 +6100,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有新版本可用。此 Mac 上的更新由你的组织安装。"
+          }
+        }
+      }
+    },
+    "A newer version of TypeWhisper changed this sync folder. Update TypeWhisper on this Mac to keep syncing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта папка синхронизации была изменена в более новой версии TypeWhisper. Чтобы продолжить синхронизацию, обновите приложение на этом Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine neuere Version von TypeWhisper hat diesen Sync-Ordner geändert. Aktualisiere TypeWhisper auf diesem Mac, um weiter zu synchronisieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una versión más reciente de TypeWhisper ha modificado esta carpeta de sincronización. Actualiza TypeWhisper en este Mac para seguir sincronizando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この同期フォルダは、より新しいバージョンのTypeWhisperによって変更されました。同期を続けるには、このMacのTypeWhisperをアップデートしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "较新版本的 TypeWhisper 更改了此同步文件夹。请更新此 Mac 上的 TypeWhisper 以继续同步。"
           }
         }
       }
@@ -19396,36 +19543,36 @@
         }
       }
     },
-    "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing." : {
+    "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing. Unless disabled, Esc also closes a message in the indicator." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "«Два нажатия» — нажмите Esc дважды. «Одно нажатие» — нажмите Esc один раз. В обоих случаях уведомление об отмене появляется на 1,5 секунды. «Сразу» — одно нажатие без уведомления. Если отмена отключена, Esc передаётся активному приложению. Настройка действует во время записи и обработки."
+            "value" : "«Два нажатия» — нажмите Esc дважды. «Одно нажатие» — нажмите Esc один раз. В обоих случаях уведомление об отмене появляется на 1,5 секунды. «Сразу» — одно нажатие без уведомления. Если отмена отключена, Esc передаётся активному приложению. Настройка действует во время записи и обработки. Если отмена не отключена, Esc также закрывает сообщение в индикаторе."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doppelt: Esc zweimal drücken. Einfach: Esc einmal drücken. Beide zeigen für 1,5 Sekunden eine Abbruchbestätigung. Instant: Esc einmal drücken, ohne Bestätigungsanzeige. Deaktiviert: Esc bricht nie ab und wird an die App weitergeleitet. Gilt für Aufnahme und Verarbeitung."
+            "value" : "Doppelt: Esc zweimal drücken. Einfach: Esc einmal drücken. Beide zeigen für 1,5 Sekunden eine Abbruchbestätigung. Instant: Esc einmal drücken, ohne Bestätigungsanzeige. Deaktiviert: Esc bricht nie ab und wird an die App weitergeleitet. Gilt für Aufnahme und Verarbeitung. Außer bei „Deaktiviert“ schließt Esc auch eine Meldung im Indikator."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doble: presiona Esc dos veces para cancelar. Simple: presiona Esc una vez. Ambos muestran un aviso de cancelación durante 1,5 segundos. Instantáneo: presiona Esc una vez sin aviso. Desactivado: Esc nunca cancela y se pasa a la app. Se aplica a la grabación y al procesamiento."
+            "value" : "Doble: presiona Esc dos veces para cancelar. Simple: presiona Esc una vez. Ambos muestran un aviso de cancelación durante 1,5 segundos. Instantáneo: presiona Esc una vez sin aviso. Desactivado: Esc nunca cancela y se pasa a la app. Se aplica a la grabación y al procesamiento. Salvo en Desactivado, Esc también cierra un mensaje del indicador."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "双次：按两次 Esc 取消。单次：按一次 Esc 取消。这两种方式都会显示 1.5 秒的取消提示。即时：按一次 Esc 取消，不显示提示。禁用：Esc 不会取消，并传递给应用。适用于录音和处理。"
+            "value" : "双次：按两次 Esc 取消。单次：按一次 Esc 取消。这两种方式都会显示 1.5 秒的取消提示。即时：按一次 Esc 取消，不显示提示。禁用：Esc 不会取消，并传递给应用。适用于录音和处理。除非选择“禁用”，Esc 还会关闭指示器中的消息。"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "2回：Escキーを2回押してキャンセルします。1回：Escキーを1回押します。どちらもキャンセル通知を1.5秒間表示します。即時：Escキーを1回押すと、通知を表示せずにキャンセルします。無効：Escを押してもキャンセルされず、アプリにそのまま渡されます。録音中と処理中の両方に適用されます。"
+            "value" : "2回：Escキーを2回押してキャンセルします。1回：Escキーを1回押します。どちらもキャンセル通知を1.5秒間表示します。即時：Escキーを1回押すと、通知を表示せずにキャンセルします。無効：Escを押してもキャンセルされず、アプリにそのまま渡されます。録音中と処理中の両方に適用されます。無効以外では、Escキーでインジケーターのメッセージも閉じます。"
           }
         }
       }
@@ -28345,6 +28492,12 @@
     },
     "Clear Statistics" : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statistik löschen"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -28407,6 +28560,12 @@
     },
     "Clear Usage Statistics?" : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nutzungsstatistik löschen?"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -29625,6 +29784,12 @@
     },
     "Configure Voice & Speed…" : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stimme und Sprechtempo einstellen…"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -46490,7 +46655,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "認識された言語がありません"
+            "value" : "音声が検出されませんでした"
           }
         },
         "zh-Hans" : {
@@ -46524,7 +46689,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "認識された言語がありません"
+            "value" : "音声を認識できませんでした"
           }
         },
         "zh-Hans" : {
@@ -55943,6 +56108,12 @@
     },
     "Recover Last Recording" : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letzte Aufnahme wiederherstellen"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -60791,6 +60962,12 @@
     },
     "Speech Provider" : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anbieter für Sprachausgabe"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -61184,6 +61361,12 @@
     },
     "Start dictation, search history and switch profiles directly from Raycast. Requires the API server to be running." : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starte ein Diktat, durchsuche den Verlauf und wechsle Profile direkt in Raycast. Dazu muss der API-Server laufen."
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -65832,6 +66015,12 @@
     },
     "This will permanently delete aggregate word, app, time-saved, and activity statistics. Transcription history entries are unchanged." : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die zusammengefassten Statistiken zu Wortzahl, App-Nutzung, Zeitersparnis und Aktivität werden dauerhaft gelöscht. Die Einträge im Transkriptionsverlauf bleiben erhalten."
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -68666,6 +68855,12 @@
     },
     "TypeWhisper works with Raycast. Start dictation and more directly from your launcher. Requires the API server to be running." : {
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TypeWhisper funktioniert mit Raycast. Starte Diktate und weitere Aktionen direkt über deinen Launcher. Dazu muss der API-Server laufen."
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -73628,39 +73823,99 @@
     "calendarMeeting.notification.autoStopBody" : {
       "localizations" : {
         "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Запись остановится через 15 секунд."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Запись остановится через %lld секунду."
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Запись остановится через %lld секунды."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Запись остановится через %lld секунд."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Запись остановится через %lld секунды."
+                }
+              }
+            }
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aufnahme stoppt in 15 Sekunden."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Aufnahme stoppt in %lld Sekunde."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Aufnahme stoppt in %lld Sekunden."
+                }
+              }
+            }
           }
         },
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recording stops in 15 seconds."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Recording stops in %lld second."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Recording stops in %lld seconds."
+                }
+              }
+            }
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La grabación se detiene en 15 segundos."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La grabación se detiene en %lld segundo."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "La grabación se detiene en %lld segundos."
+                }
+              }
+            }
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "録音は15秒後に停止します。"
+            "value" : "録音は%lld秒後に停止します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "录音将在 15 秒后停止。"
+            "value" : "录音将在 %lld 秒后停止。"
           }
         }
       }
@@ -74305,42 +74560,182 @@
         }
       }
     },
-    "calendarMeeting.settings.autoStopHelp" : {
+    "calendarMeeting.settings.autoStopCountdown" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Когда встреча предположительно завершена, индикатор записи показывает 15-секундный обратный отсчёт с действием «Продолжить запись». Уведомления macOS необязательны."
+            "value" : "Предупреждение перед остановкой"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wenn das Meeting beendet scheint, zeigt die Aufnahmeanzeige einen 15-Sekunden-Countdown mit „Aufnahme fortsetzen“. macOS-Mitteilungen sind optional."
+            "value" : "Warnung vor dem Stoppen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When the meeting appears to have ended, the recording indicator shows a 15-second countdown with Continue recording. macOS notifications are optional."
+            "value" : "Warning before stopping"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cuando parece que la reunión terminó, el indicador de grabación muestra una cuenta atrás de 15 segundos con “Seguir grabando”. Las notificaciones de macOS son opcionales."
+            "value" : "Aviso antes de detener"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ミーティングが終了したように見えると、録音インジケーターに15秒のカウントダウンと「録音を続ける」が表示されます。macOSの通知は任意です。"
+            "value" : "停止前の警告"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当会议似乎已结束时，录音指示器会显示 15 秒倒计时和“继续录音”按钮。macOS 通知不是必需的。"
+            "value" : "停止前提醒"
+          }
+        }
+      }
+    },
+    "calendarMeeting.settings.autoStopCountdown.seconds" : {
+      "localizations" : {
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld секунда"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld секунды"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld секунд"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld секунды"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Sekunde"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Sekunden"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld second"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld seconds"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld segundo"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld segundos"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld秒"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 秒"
+          }
+        }
+      }
+    },
+    "calendarMeeting.settings.autoStopHelp" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Когда встреча предположительно завершена, индикатор записи показывает обратный отсчёт с действием «Продолжить запись». Уведомления macOS необязательны."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn das Meeting beendet scheint, zeigt die Aufnahmeanzeige einen Countdown mit „Aufnahme fortsetzen“. macOS-Mitteilungen sind optional."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When the meeting appears to have ended, the recording indicator shows a countdown with Continue recording. macOS notifications are optional."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando parece que la reunión terminó, el indicador de grabación muestra una cuenta atrás con “Seguir grabando”. Las notificaciones de macOS son opcionales."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ミーティングが終了したように見えると、録音インジケーターにカウントダウンと「録音を続ける」が表示されます。macOSの通知は任意です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当会议似乎已结束时，录音指示器会显示倒计时和“继续录音”按钮。macOS 通知不是必需的。"
           }
         }
       }
@@ -86060,30 +86455,30 @@
         }
       }
     },
-    "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels. Applies to recording and processing. Esc always reaches the active app as well. In other apps, it needs Input Monitoring." : {
+    "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels. Applies to recording and processing. Unless disabled, Esc also closes a message in the indicator. Esc always reaches the active app as well. In other apps, it needs Input Monitoring." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "«Два нажатия» — нажмите Esc дважды. «Одно нажатие» — нажмите Esc один раз. В обоих случаях уведомление об отмене появляется на 1,5 секунды. «Сразу» — одно нажатие без уведомления. Если отмена отключена, Esc не прерывает работу TypeWhisper. Настройка действует во время записи и обработки. Esc всегда передаётся активному приложению. Чтобы Esc работала в других приложениях, нужен доступ в разделе «Мониторинг ввода»."
+            "value" : "«Два нажатия» — нажмите Esc дважды. «Одно нажатие» — нажмите Esc один раз. В обоих случаях уведомление об отмене появляется на 1,5 секунды. «Сразу» — одно нажатие без уведомления. Если отмена отключена, Esc не прерывает работу TypeWhisper. Настройка действует во время записи и обработки. Если отмена не отключена, Esc также закрывает сообщение в индикаторе. Esc всегда передаётся активному приложению. Чтобы Esc работала в других приложениях, нужен доступ в разделе «Мониторинг ввода»."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doble: presiona Esc dos veces para cancelar. Simple: presiona Esc una vez. Ambos muestran un aviso de cancelación durante 1,5 segundos. Instantáneo: presiona Esc una vez sin aviso. Desactivado: Esc nunca cancela. Se aplica a la grabación y al procesamiento. Esc también llega siempre a la app activa. En otras apps, se necesita Monitorización de entrada."
+            "value" : "Doble: presiona Esc dos veces para cancelar. Simple: presiona Esc una vez. Ambos muestran un aviso de cancelación durante 1,5 segundos. Instantáneo: presiona Esc una vez sin aviso. Desactivado: Esc nunca cancela. Se aplica a la grabación y al procesamiento. Salvo en Desactivado, Esc también cierra un mensaje del indicador. Esc también llega siempre a la app activa. En otras apps, se necesita Monitorización de entrada."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "2回：Esc を2回押してキャンセルします。1回：Esc を1回押します。どちらも1.5秒間キャンセルのバナーを表示します。即時：バナーなしで Esc を1回押します。無効：Esc でキャンセルしません。録音と処理に適用されます。Esc は常にアクティブなアプリにも届きます。他のアプリでは入力監視の許可が必要です。"
+            "value" : "2回：Esc を2回押してキャンセルします。1回：Esc を1回押します。どちらも1.5秒間キャンセルのバナーを表示します。即時：バナーなしで Esc を1回押します。無効：Esc でキャンセルしません。録音と処理に適用されます。無効以外では、Esc でインジケーターのメッセージも閉じます。Esc は常にアクティブなアプリにも届きます。他のアプリでは入力監視の許可が必要です。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "双次：按两次 Esc 取消。单次：按一次 Esc。两者都会显示 1.5 秒的取消横幅。即时：按一次 Esc，不显示横幅。禁用：Esc 永远不会取消。适用于录音和处理。Esc 也始终会传递给当前应用。在其他应用中需要“输入监控”权限。"
+            "value" : "双次：按两次 Esc 取消。单次：按一次 Esc。两者都会显示 1.5 秒的取消横幅。即时：按一次 Esc，不显示横幅。禁用：Esc 永远不会取消。适用于录音和处理。除非选择“禁用”，Esc 还会关闭指示器中的消息。Esc 也始终会传递给当前应用。在其他应用中需要“输入监控”权限。"
           }
         }
       }
@@ -93537,6 +93932,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将口述的消息排成电子邮件的格式：“Hi Anna,”单独占一行并在其后空一行，“Best regards, Paul”以两行结束消息。支持英语、德语、西班牙语、法语和意大利语。在聊天、终端和代码编辑器中，文本保持口述时的样子。"
+          }
+        }
+      }
+    },
+    "Split long dictations into paragraphs" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lange Diktate in Absätze teilen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dividir los dictados largos en párrafos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長い口述を段落に分ける"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разбивать длинные диктовки на абзацы"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将较长的口述分成段落"
+          }
+        }
+      }
+    },
+    "Starts a new paragraph at English and German phrases that open a topic, such as “As for the costs”, and otherwise after 60 to 90 words. Text stays as it is in chats, terminals and code editors, in workflows that use a language model, and when the engine sets line breaks itself." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beginnt bei deutschen und englischen Wendungen, die ein Thema eröffnen, etwa „Was die Kosten angeht“, einen neuen Absatz, sonst nach 60 bis 90 Wörtern. Der Text bleibt unverändert in Chats, Terminals und Code-Editoren, in Workflows mit Sprachmodell und wenn die Engine selbst Zeilenumbrüche setzt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empieza un párrafo nuevo en las expresiones en inglés y alemán que abren un tema, como «As for the costs», y en los demás casos tras 60 a 90 palabras. El texto queda igual en chats, terminales y editores de código, en los flujos de trabajo que usan un modelo de lenguaje y cuando el motor ya pone saltos de línea."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「As for the costs」のように話題を切り出す英語とドイツ語の表現で新しい段落を始め、それ以外は60〜90語ごとに段落を分けます。チャット、ターミナル、コードエディタ、言語モデルを使うワークフロー、およびエンジン自体が改行を入れる場合は、テキストを変更しません。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Начинает новый абзац при появлении английских или немецких фраз, вводящих новую тему, например «As for the costs», а в остальных случаях — через 60–90 слов. Текст остаётся неизменным в чатах, терминалах и редакторах кода, в сценариях с языковой моделью, а также если движок сам добавляет переносы строк."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遇到引出话题的英语或德语短语（如“As for the costs”）时另起一段，否则每 60 到 90 个词分一段。在聊天、终端和代码编辑器中，在使用语言模型的工作流中，以及当引擎自行换行时，文本保持不变。"
           }
         }
       }

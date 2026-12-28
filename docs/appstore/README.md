@@ -13,7 +13,7 @@ unaffected by `APPSTORE` code.
 | Code base | One repository for both editions. App Store differences live in `AppStore/` and in small `#if APPSTORE` blocks in shared files; keep them minimal and explain why in a comment. |
 | Store record | Universal purchase with the iOS app: bundle ID `com.typewhisper.typewhisper-app`, App Store Connect app `6759319267`. |
 | Business model | Free download with Premium in-app purchases shared with iOS (`com.typewhisper.premium.individual.monthly`, `com.typewhisper.premium.individual.lifetime`, subscription group "TypeWhisper Premium"). |
-| Text insertion | Paste through `CGEvent.post` (TCC "PostEvent", listed under Accessibility) with clipboard fallback. Must stay switchable to clipboard-only in case App Review rejects it under guideline 2.4.5. |
+| Text insertion | Clipboard only: the text is copied and the user presses Cmd+V. App Review rejected pasting through `CGEvent.post` (TCC "PostEvent", listed under Accessibility) for 1.9.0 under guideline 2.4.5, after approving it in 1.8. The code stays behind `TYPEWHISPER_APPSTORE_AUTOPASTE`. |
 | Architectures | Universal. Plugins that need Apple silicon (MLX, Core ML, ONNX) are built for arm64 only and hidden on Intel Macs. The ONNX Runtime framework that only the ONNX plugins load is arm64-only too. |
 | Plugins | First-party plugins are signed into `Contents/PlugIns`. Nothing is downloaded or loaded from outside the app bundle (guideline 2.5.2). |
 
@@ -96,12 +96,22 @@ these secrets in the `app-store` environment:
 | `MACOS_SIGNING_P12` | Base64 `.p12` with the Apple Distribution and Mac Installer Distribution identities |
 | `MACOS_SIGNING_PASSWORD` | Password of that `.p12` |
 | `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8` | App Store Connect API key (App Manager) |
+| `PREMIUM_MAC_DEPLOY_KEY` | Read-only deploy key for the app modules |
+
+The workflow replaces the stub at `Packages/TypeWhisperModules` with the module
+commit in `.github/premium-mac.ref`, and the audit (`--require-modules`) fails if
+the stub is still linked. Pull requests and local builds use the stub. If the
+archive fails, `print_archive_errors.sh` prints the errors outside the modules and
+counts the ones inside, because the workflow log is public. A local upload needs
+the modules at `Packages/TypeWhisperModules` too.
 
 Both the workflow and `scripts/appstore/testflight-local.sh` create
 `MAC_APP_STORE` profiles for the app, the widget and the Finder action with
-`scripts/appstore/create_app_store_profile.rb`. Active profiles are reused;
-recreate them only after capability changes (`recreate_profiles` input or
-`--recreate-profiles`), because recreating revokes them for every other signer.
+`scripts/appstore/create_app_store_profile.rb`. Active profiles are reused.
+A capability change on the App ID, also one for the iOS app, makes its profiles
+invalid, and the script replaces them. Recreate active profiles
+(`recreate_profiles` input or `--recreate-profiles`) only when needed, because
+that revokes them for every other signer.
 
 Both editions ship every release under the same version, built from the same
 commit. The direct app's version lives in `TypeWhisper.xcodeproj`, the App Store
@@ -117,6 +127,8 @@ release workflow refuses a tag that names another version. A release goes like t
 2. Run the TestFlight workflow on `main` with `release_tag: v1.8.0-rc1` and
    `confirm_upload`. It builds the tag, which must be on `main`, and checks the
    version again. Submit that build with manual release.
+   The tag needs `.github/premium-mac.ref`; the workflow cannot build tags from
+   before 1.9.1.
 3. If App Review needs code changes, tag the fix commit as the next candidate
    (`v1.8.0-rc2`) and repeat step 2. The App Store version stays 1.8.0.
 4. After approval, tag the approved commit `v1.8.0` for the stable Sparkle release
@@ -183,9 +195,9 @@ is managed on the Speakers page and is not listed in the marketplace.
 
 | Status | Plugins |
 |---|---|
-| Bundled | AssemblyAI, Cartesia, Cerebras, Claude, Cohere, Deepgram, ElevenLabs, Fireworks, Fish Audio, Gemini, Gladia, Google Cloud STT, Groq, Meta, Microsoft AI, OpenAI, OpenAI Compatible, OpenRouter, Smallest AI, Soniox, Speechmatics, Vercel AI Gateway, xAI, Zoom Scribe, WhisperKit, Parakeet, Speaker Detection, Apple Speech, Qwen3, Local LLM, GigaAM, Supertonic, System TTS, Filler Words, Language Detection, Live Transcript, File Memory, OpenAI Vector Memory, Webhook, Linear, Obsidian, MCP Client, Mistral AI, Cloudflare ASR, Reson8 |
+| Bundled | AssemblyAI, Cartesia, Cerebras, Claude, Cohere, Deepgram, ElevenLabs, Fireworks, Fish Audio, Gemini, Gladia, Google Cloud STT, Groq, Meta, Microsoft AI, OpenAI, OpenAI Compatible, OpenRouter, Smallest AI, Soniox, Speechify, Speechmatics, Vercel AI Gateway, xAI, Zoom Scribe, WhisperKit, Parakeet, Cohere Transcribe (Local), Speaker Detection, Apple Speech, Qwen3, Local LLM, GigaAM, Supertonic, System TTS, Filler Words, Language Detection, Live Transcript, File Memory, OpenAI Vector Memory, Webhook, Linear, Obsidian, MCP Client, Mistral AI, Cloudflare ASR, Reson8 |
 | Not included by policy | Community plugins (MemPalace, R2T2), SaluteSpeech (sanctions) and the niche local models Canary, Granite, Voxtral and SOV-Transcribe (each adds its own MLX copy, about 46 MB; SOV-Transcribe also needs 32 GB of memory) |
-| Not possible | Authenticated CLI, Script, File Job Script, Web Link, R2T2, Cohere Transcribe (Local), Local LLM (llama.cpp): they run external programs or downloaded binaries |
+| Not possible | Authenticated CLI, Script, File Job Script, Web Link, R2T2, Local LLM (llama.cpp): they run external programs or downloaded binaries |
 
 GigaAM and Supertonic share one ONNX Runtime. The `onnxruntime` package is a
 static library, so each plugin linking it would carry its own copy of about
@@ -202,13 +214,14 @@ Some bundled plugins are reduced in the App Store edition (`#if APPSTORE`):
 
 | Plugin | App Store edition |
 |---|---|
-| OpenAI | API key only. The ChatGPT login (localhost OAuth callback, Codex login import) is not compiled in. |
+| OpenAI | API key only. The ChatGPT login, which receives its callback on a local port, is not compiled in. |
+| Cohere Transcribe (Local) | Runs Cohere Transcribe 2 in the app with the CrispASR library in `Vendor/CrispASRCohere` instead of a downloaded CrispASR server. The older 03-2026 models are left out. |
 | System TTS | Speaks in-process with `NSSpeechSynthesizer` instead of launching `/usr/bin/say`. |
 | Obsidian | The vault is picked in an open panel and kept as a security-scoped bookmark; no auto-detection from Obsidian's config. |
 | MCP Client | Streamable HTTP servers only; the stdio transport is not compiled in. |
 
-`update_plugin_catalog.py` overrides the marketplace text of OpenAI and MCP Client
-accordingly.
+`update_plugin_catalog.py` overrides the marketplace text of OpenAI, MCP Client and
+Cohere Transcribe (Local) accordingly.
 
 ## Premium
 
@@ -276,27 +289,27 @@ The sandbox allows two TCC services for input (`AppStoreInputAccess`):
 
 | Service | System Settings | Used for |
 |---|---|---|
-| PostEvent (`CGRequestPostEventAccess`) | Accessibility | Pasting with Cmd+V, Cmd+C for selected text, Auto Enter |
+| PostEvent (`CGRequestPostEventAccess`) | Accessibility | Off in store builds (see below). With the switch on: pasting with Cmd+V, Cmd+C for selected text, Auto Enter |
 | ListenEvent (`CGRequestListenEventAccess`) | Input Monitoring | Fn, modifier-only, double-tap and mouse-button shortcuts, Esc and push-to-talk interruption in other apps |
 
 Shortcuts with a regular key (with or without modifiers) are Carbon hotkeys and need no permission.
-Neither permission is required: without PostEvent the text is copied to the clipboard with a
-notice, and without Input Monitoring only Carbon shortcuts work.
+Neither permission is required: the text is copied to the clipboard with a notice, and without
+Input Monitoring only Carbon shortcuts work.
 
 `TYPEWHISPER_APPSTORE_AUTOPASTE` in `AppStore/Config/AppStore.xcconfig` (Info.plist key
-`TypeWhisperAutoPasteEnabled`) switches synthetic paste off. A `NO` build never posts events
-and never asks for Accessibility.
+`TypeWhisperAutoPasteEnabled`) switches synthetic paste. Store builds use `NO`: they never post
+events, never ask for Accessibility and hide the settings that only matter for pasting. The
+audit fails on `YES`.
 
 Differences to the direct app, which uses the Accessibility API and an event-suppressing tap:
 
 | Feature | App Store edition |
 |---|---|
-| Insertion | Always clipboard + Cmd+V, never a direct Accessibility write. The previous clipboard is restored as before. Paste verification is unavailable, so restores use the unverified delays. |
-| Selected text | Prompt palette and text workflows copy the selection with Cmd+C. Dictation does not read the selection at start. |
+| Insertion | The text stays on the clipboard and a notice asks for Cmd+V, also for Paste Last Transcription and the recent transcriptions. "Preserve clipboard content", "Terminal Apps" and Auto Enter are hidden. |
+| Selected text | Prompt palette and text workflows use the text on the clipboard, so the user copies the selection first. |
 | Hotkey events | Not suppressed: Fn, modifier-only, double-tap and mouse-button presses also reach the frontmost app. Set "Press 🌐 key to" to "Do Nothing" when using Fn. Shortcuts with a regular key are Carbon hotkeys and are consumed. |
 | Esc | Cancels as configured, but also reaches the frontmost app. Outside TypeWhisper it needs Input Monitoring. |
-| Enter during dictation | The "When I press Enter during dictation" Auto Enter mode is hidden and behaves like "Never". |
-| Live transcript in the text field, correction learning, undo/restore of the last dictation, caret-relative indicator placement | Unavailable; they read or write other apps' text fields through Accessibility. |
+| Live transcript in the text field, correction learning, undo/restore of the last dictation, caret-relative indicator placement, Speechify's "Send the text around the cursor" | Unavailable; they read or write other apps' text fields through Accessibility. |
 | Hotkey recorder | Records only while the settings window is active (no global key monitor). |
 
 ## Open work

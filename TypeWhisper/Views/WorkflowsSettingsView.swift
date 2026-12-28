@@ -2096,8 +2096,11 @@ private struct WorkflowEditorPage: View {
                     Divider()
                     numberNormalizationSection
 
-                    Divider()
-                    autoEnterEditor
+                    // A clipboard-only App Store build never presses keys for the user.
+                    if TextInsertionService.canEnableAutomaticPaste {
+                        Divider()
+                        autoEnterEditor
+                    }
                 }
                 .padding(.top, 16)
             }
@@ -2162,7 +2165,7 @@ private struct WorkflowEditorPage: View {
                 )
             )
         }
-        if draft.autoEnterMode != .never {
+        if draft.autoEnterMode != .never, TextInsertionService.canEnableAutomaticPaste {
             items.append(
                 localizedAppText(
                     "Enter: \(draft.autoEnterMode.displayName)",
