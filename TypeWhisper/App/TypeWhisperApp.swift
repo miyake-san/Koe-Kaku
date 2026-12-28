@@ -893,17 +893,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var startupActivitySubscriptions = Set<AnyCancellable>()
     private let finderTranscriptionService = FinderTranscriptionService()
     #if !APPSTORE
-    private lazy var updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+    private lazy var updaterController: SPUStandardUpdaterController? = {
+        guard KoeKakuForkPolicy.isSparkleUpdaterEnabled() else { return nil }
+        return SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+    }()
 
     var updateChecker: UpdateChecker {
-        .sparkle(updaterController.updater, coordinator: ServiceContainer.shared.managedUpdateCoordinator)
+        guard let updater = updaterController?.updater else {
+            return KoeKakuForkPolicy.disabledUpdateChecker
+        }
+        return .sparkle(updater, coordinator: ServiceContainer.shared.managedUpdateCoordinator)
     }
 
     /// Under CheckOnly the app announces new versions without installing them: check once now,
     /// and again whenever the policy changes, because Sparkle's own schedule may be off.
     private func observeManagedUpdatePolicy() {
+        guard let updater = updaterController?.updater else { return }
         let coordinator = ServiceContainer.shared.managedUpdateCoordinator
-        let updater = updaterController.updater
         coordinator.onPolicyChange = { previous, current in
             updater.resetUpdateCycleAfterShortDelay()
             if current.mode == .checkOnly, previous.mode != .checkOnly || previous.isBlocked {

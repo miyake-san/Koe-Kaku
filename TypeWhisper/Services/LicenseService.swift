@@ -292,7 +292,10 @@ final class LicenseService: ObservableObject {
         keychainDelete: @escaping (CFDictionary) -> OSStatus = { SecItemDelete($0) },
         now: @escaping () -> Date = { Date() },
         dataTransport: @escaping LicenseDataTransport = { request in
-            try await URLSession.shared.data(for: request)
+            guard KoeKakuForkPolicy.isUpstreamServicesEnabled() else {
+                throw LicenseError.networkError
+            }
+            return try await URLSession.shared.data(for: request)
         }
     ) {
         self.defaults = defaults
@@ -1599,7 +1602,10 @@ final class SupporterDiscordService: ObservableObject {
         licenseService: LicenseService,
         defaults: UserDefaults = .standard,
         transport: @escaping SupporterDiscordTransport = { request in
-            try await URLSession.shared.data(for: request)
+            guard KoeKakuForkPolicy.isUpstreamServicesEnabled() else {
+                throw SupporterDiscordServiceError.invalidBaseURL
+            }
+            return try await URLSession.shared.data(for: request)
         },
         claimProofProvider: (@MainActor () throws -> SupporterClaimProof?)? = nil,
         baseURLProvider: (@MainActor () -> URL)? = nil

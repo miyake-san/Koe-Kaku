@@ -1,0 +1,12 @@
+# Preserve Koe-Kaku brand assets when merging upstream/main into custom locally.
+# Enable once per clone with: git config merge.ours.driver true
+# (scripts/sync-upstream.sh configures this automatically, and CI enforces asset hashes
+# via scripts/check_koe_kaku_fork.py even for merges performed in the GitHub UI.)
+TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/*.png merge=ours
+TypeWhisperSafariExtension/Resources/icons/icon-*.png merge=ours
+assets/icon.png merge=ours
+assets/icon-bezel.png merge=ours
+assets/banner.jpg merge=ours
+assets/menubar-icons.jpg merge=ours
+assets/README.md merge=ours
+assets/koe-kaku-assets.sha256.json merge=ours

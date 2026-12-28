@@ -1,14 +1,19 @@
-// Koe-Kaku Code Signing Configuration
+// Koe-Kaku Code Signing & Fork Configuration
 //
-// Override local bundle identifier, signing identity, and team in CodeSigning.local.xcconfig
-// (ignored by .gitignore):
+// Override local bundle identifier, signing identity, team, or Sparkle feed in
+// CodeSigning.local.xcconfig (ignored by .gitignore):
 //   PRODUCT_BUNDLE_IDENTIFIER = com.miyake-san.koe-kaku
 //   CODE_SIGN_IDENTITY = Apple Development
 //   DEVELOPMENT_TEAM = YOUR_TEAM_ID
+//   KOE_KAKU_SPARKLE_FEED_URL = https://miyake-san.github.io/Koe-Kaku/appcast.xml
+//   KOE_KAKU_SPARKLE_PUBLIC_ED_KEY = YOUR_SPARKLE_EDDSA_PUBLIC_KEY
 //
 // Find your Team ID: Xcode > Settings > Accounts > select team
 
 PRODUCT_BUNDLE_IDENTIFIER = com.miyake-san.koe-kaku
+KOE_KAKU_SPARKLE_FEED_URL =
+KOE_KAKU_SPARKLE_PUBLIC_ED_KEY =
+KOE_KAKU_ENABLE_UPSTREAM_SERVICES = NO
 #include? "CodeSigning.local.xcconfig"
 APP_GROUP_ID = $(DEVELOPMENT_TEAM).$(PRODUCT_BUNDLE_IDENTIFIER)
 TYPEWHISPER_RELEASE_CHANNEL = stable

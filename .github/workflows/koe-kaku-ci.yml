@@ -1,0 +1,84 @@
+name: Koe-Kaku CI
+
+# Fork-owned CI workflow for the Koe-Kaku `custom` branch.
+# Runs fast, reliable Linux guardrails on every PR and push to `custom` (including
+# upstream sync PRs from `main`). Intentionally has NO cron schedules and does not
+# block PRs on capacity-constrained hosted macOS arm64 runners (`macos-26` / `xcode-27`);
+# macOS Plugin SDK tests can be triggered on demand via workflow_dispatch or run locally
+# via `swift test --package-path TypeWhisperPluginSDK`.
+on:
+  pull_request:
+    branches: [custom]
+  push:
+    branches: [custom]
+  workflow_dispatch:
+    inputs:
+      run_macos_sdk_tests:
+        description: Run Plugin SDK tests on hosted macOS runner (macos-26)
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fork-guardrails:
+    name: Fork Guardrails & Policy Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check for unresolved Git conflict markers
+        run: |
+          if git grep -n -E '^(<<<<<<<|=======|>>>>>>>)' -- ':!.github/workflows/koe-kaku-ci.yml'; then
+            echo "::error::Unresolved Git conflict markers found."
+            exit 1
+          fi
+
+      - name: Verify Koe-Kaku branding, assets, Sparkle, and telemetry guardrails
+        run: python3 scripts/check_koe_kaku_fork.py
+
+      - name: Run script and policy checks
+        run: bash scripts/ci-checks.sh
+
+      - name: Check dependency coverage
+        run: |
+          ruby scripts/dependency_coverage.rb check
+          ruby scripts/test_dependency_coverage.rb
+
+      - name: Remind merge strategy for upstream sync PRs
+        if: github.event_name == 'pull_request' && (github.head_ref == 'main' || startsWith(github.head_ref, 'chore/sync-upstream'))
+        run: |
+          {
+            echo "### Upstream Sync PR Reminder"
+            echo ""
+            echo "Always merge upstream sync PRs into \`custom\` with **Create a merge commit** (never Squash or Rebase) so Git preserves the merge-base with \`main\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  plugin-sdk-tests:
+    name: Plugin SDK Tests (macOS)
+    needs: [fork-guardrails]
+    if: github.event_name == 'workflow_dispatch' && inputs.run_macos_sdk_tests == true
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Seed onnxruntime binaries
+        run: bash scripts/seed_onnxruntime_artifacts.sh
+
+      - name: Run Plugin SDK Tests
+        run: swift test --package-path TypeWhisperPluginSDK

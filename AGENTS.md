@@ -1,42 +1,43 @@
 ## Koe-Kaku Fork & Upstream Sync Guidelines
 
-`main` must remain an untouched mirror of `upstream/main`. All fork-specific changes live on the `custom` branch.
+- `custom` is the **default branch** on GitHub (`miyake-san/Koe-Kaku`); all fork-specific changes and feature PRs target `custom`.
+- `main` must remain an **untouched mirror of `upstream/main`** (never commit fork changes to `main`).
+- Upstream GitHub Actions workflows (`.github/workflows/release.yml`, `appstore-testflight.yml`, `codeql.yml`, `update-plugin-downloads.yml`, `build.yml`, `pr-guard.yml`, etc.) stay **disabled** on GitHub; fork CI runs exclusively via `.github/workflows/koe-kaku-ci.yml` on PRs and pushes to `custom`.
 
-### Upstream Sync Workflow (Git & Worktrees)
+### Upstream Sync Workflow (PR `main` → `custom`)
 
-One-time remote setup (already configured locally, shared across worktrees):
+One-time remote and merge driver setup (already configured locally, shared across worktrees):
 
 ```bash
 git remote add upstream https://github.com/TypeWhisper/typewhisper-mac.git
 git remote set-url --push upstream DISABLE
+git config merge.ours.driver true
 ```
 
-Pulling new commits from `TypeWhisper/typewhisper-mac` without breaking `main`:
+To pull new commits from `TypeWhisper/typewhisper-mac` into `custom` via a validated PR without breaking Koe-Kaku branding, assets, or telemetry/Sparkle neutralization:
 
 ```bash
-# 1. Fetch upstream updates
-git fetch upstream
-
-# 2. Fast-forward main (ff-only — fails if any local commit accidentally landed on main)
-# If working in a linked worktree where main is checked out elsewhere:
-git -C /Volumes/miyake-san-data/projects/Koe-Kaku merge --ff-only upstream/main
-# Or from a single-checkout repo:
-# git checkout main && git merge --ff-only upstream/main
-
-git push origin main
-
-# 3. Rebase custom on top of the updated main
-git rebase main
-git push --force-with-lease origin custom
+bash scripts/sync-upstream.sh
 ```
 
-For new features or experiments, branch from `custom` (`git checkout -b feat/<name> custom`) and merge back into `custom` — never commit directly to `main`.
+What `scripts/sync-upstream.sh` does:
+1. Fetches `upstream` and `origin`, fast-forwards `main` (`--ff-only`) to `upstream/main`, and pushes `origin main`.
+2. Creates a sync branch `chore/sync-upstream-YYYYMMDD` from `custom` and merges `main` with `--no-ff` (while `.gitattributes` `merge=ours` preserves Koe-Kaku icon/brand assets).
+3. Runs `python3 scripts/check_koe_kaku_fork.py` and `bash scripts/ci-checks.sh` so any regression in branding, asset SHA-256 hashes, Sparkle feed/key neutralization, or `KoeKakuForkPolicy` wiring fails immediately.
+4. Push the sync branch and open a PR targeting `custom`. **Always merge upstream sync PRs into `custom` using "Create a merge commit"** (never Squash or Rebase) so Git preserves the merge-base with `main` and future syncs do not repeat conflicts.
+
+For new features or fixes, branch from `custom` (`git checkout -b feat/<name> custom`) and open a PR back into `custom` — never commit directly to `main`.
+
+### Fork Policy, Updates & Telemetry Guardrails
+
+- **Sparkle updates are disabled by default** via `KOE_KAKU_SPARKLE_FEED_URL =` and `KOE_KAKU_SPARKLE_PUBLIC_ED_KEY =` in `CodeSigning.xcconfig`, `SUEnableAutomaticChecks = false` and `SUSendProfileInfo = false` in `Info.plist`, and `KoeKakuForkPolicy.isSparkleUpdaterEnabled()`. To enable fork-owned Sparkle updates later, set both build settings to your own HTTPS appcast and EdDSA public key (upstream `typewhisper.github.io` / `typewhisper.com` feeds and the upstream key are rejected defensively).
+- **Upstream commercial/account/telemetry endpoints are blocked by default** (`KOE_KAKU_ENABLE_UPSTREAM_SERVICES = NO`): Polar licensing (`api.polar.sh` / UTM checkout links), Discord claim (`community.typewhisper.com`), and upstream account sync (`app.typewhisper.com`) are guarded by `TypeWhisper/App/KoeKakuForkPolicy.swift`, while community plugin and term-pack catalogs remain available.
+- **Brand asset integrity** is pinned in `assets/koe-kaku-assets.sha256.json` and enforced by `scripts/check_koe_kaku_fork.py` (which also runs inside `bash scripts/ci-checks.sh` via `scripts/test_check_koe_kaku_fork.py`). After intentional Koe-Kaku icon changes, refresh the manifest with `python3 scripts/check_koe_kaku_fork.py --update-asset-manifest`.
 
 ### Minimize Conflict Surface
 
-- **Isolate signing and Bundle ID in `CodeSigning.local.xcconfig`** (already ignored by `.gitignore`). Never commit personal `DEVELOPMENT_TEAM`, `CODE_SIGN_IDENTITY`, or machine-specific signing overrides to `project.pbxproj` or `CodeSigning.xcconfig`.
-- **Implement new functionality as plugins using `TypeWhisperPluginSDK`** (for example, custom harness integrations or post-processing pipelines) instead of editing core application files under `TypeWhisper/`.
-- **Keep rebranding grouped in 1 clean commit at the start of `custom`** (app name, icon/assets, bundle metadata). Keeping all branding changes in a single base commit makes resolving future rebase conflicts in `Info.plist` or `project.pbxproj` trivial.
+- **Isolate signing, Bundle ID, and Sparkle overrides in `CodeSigning.local.xcconfig`** (already ignored by `.gitignore`). Never commit personal `DEVELOPMENT_TEAM`, `CODE_SIGN_IDENTITY`, or machine-specific signing overrides to `project.pbxproj` or `CodeSigning.xcconfig`.
+- **Implement new functionality as plugins using `TypeWhisperPluginSDK`** (for example, `FolderExportPlugin` or post-processing pipelines) or in dedicated `KoeKaku*.swift` files instead of scattering edits across upstream files under `TypeWhisper/`.
 
 ### Local Development Builds (Slimmed)
 

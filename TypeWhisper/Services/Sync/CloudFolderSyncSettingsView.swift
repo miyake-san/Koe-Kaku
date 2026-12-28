@@ -380,11 +380,17 @@ final class PremiumAccountService: ObservableObject {
         self.storedTokenReader = startupTokenReader
         self.now = now
         self.dailyRefreshTriggers = dailyRefreshTriggers
+        let shouldAutoRefresh = automaticallyRefresh && (requestExecutor != nil || KoeKakuForkPolicy.isUpstreamServicesEnabled())
         self.baseURL = baseURL
             ?? (Bundle.main.object(forInfoDictionaryKey: "TypeWhisperAccountBaseURL") as? String)
-                .flatMap(URL.init(string:))
+                .flatMap { $0.isEmpty ? nil : URL(string: $0) }
             ?? URL(string: "https://app.typewhisper.com")!
-        self.requestExecutor = requestExecutor ?? { try await session.data(for: $0) }
+        self.requestExecutor = requestExecutor ?? { request in
+            guard KoeKakuForkPolicy.isUpstreamServicesEnabled() else {
+                throw URLError(.cannotConnectToHost)
+            }
+            return try await session.data(for: request)
+        }
         self.appleWebAuthenticator = appleWebAuthenticator ?? AppleWebAuthenticationSession()
         self.keychainService = keychainService
         entitlementVerifier = CrossDevicePremiumEntitlementVerifier(
@@ -413,10 +419,10 @@ final class PremiumAccountService: ObservableObject {
         }
         isSignedIn = isSignedInOverride ?? false
         if let isSignedInOverride {
-            if isSignedInOverride, automaticallyRefresh {
+            if isSignedInOverride, shouldAutoRefresh {
                 Task { await refreshIfNeeded() }
             }
-        } else {
+        } else if shouldAutoRefresh {
             startupTokenTask = Task { @MainActor [weak self] in
                 let hasStoredToken = await Task.detached {
                     startupTokenReader(keychainService) != nil
@@ -424,13 +430,13 @@ final class PremiumAccountService: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 self.isSignedIn = hasStoredToken
                 self.startupTokenTask = nil
-                if hasStoredToken, automaticallyRefresh {
+                if hasStoredToken, shouldAutoRefresh {
                     await self.refreshIfNeeded()
                 }
             }
         }
         scheduleExpiryChange()
-        if automaticallyRefresh {
+        if shouldAutoRefresh {
             signedInObservation = $isSignedIn
                 .removeDuplicates()
                 .sink { [weak self] isSignedIn in
