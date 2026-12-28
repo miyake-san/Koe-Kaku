@@ -1,15 +1,23 @@
 name: Koe-Kaku CI
 
 # Fork-owned CI workflow for the Koe-Kaku `custom` branch.
-# Runs on pull requests targeting `custom` (including upstream sync PRs from `main`),
-# pushes to `custom`, and manual dispatch. Intentionally has NO cron schedules and
-# does not depend on upstream-only runners or TypeWhisper secrets.
+# Runs fast, reliable Linux guardrails on every PR and push to `custom` (including
+# upstream sync PRs from `main`). Intentionally has NO cron schedules and does not
+# block PRs on capacity-constrained hosted macOS arm64 runners (`macos-26` / `xcode-27`);
+# macOS Plugin SDK tests can be triggered on demand via workflow_dispatch or run locally
+# via `swift test --package-path TypeWhisperPluginSDK`.
 on:
   pull_request:
     branches: [custom]
   push:
     branches: [custom]
   workflow_dispatch:
+    inputs:
+      run_macos_sdk_tests:
+        description: Run Plugin SDK tests on hosted macOS runner (macos-26)
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
@@ -57,40 +65,10 @@ jobs:
             echo "Always merge upstream sync PRs into \`custom\` with **Create a merge commit** (never Squash or Rebase) so Git preserves the merge-base with \`main\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  changes:
-    name: Detect Changed Areas
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      plugin_sdk: ${{ steps.diff.outputs.plugin_sdk }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-
-      - name: Detect Plugin SDK changes
-        id: diff
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          plugin_sdk=true
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            status=0
-            git diff --quiet HEAD^1 HEAD -- TypeWhisperPluginSDK/ .github/workflows/koe-kaku-ci.yml || status=$?
-            case "$status" in
-              0) plugin_sdk=false ;;
-              1) ;;
-              *) echo "::error::git diff failed with exit code $status"; exit "$status" ;;
-            esac
-          fi
-          echo "plugin_sdk=$plugin_sdk" | tee -a "$GITHUB_OUTPUT"
-
   plugin-sdk-tests:
     name: Plugin SDK Tests (macOS)
-    needs: [fork-guardrails, changes]
-    if: needs.changes.outputs.plugin_sdk == 'true'
+    needs: [fork-guardrails]
+    if: github.event_name == 'workflow_dispatch' && inputs.run_macos_sdk_tests == true
     runs-on: macos-26
     timeout-minutes: 45
     steps:
