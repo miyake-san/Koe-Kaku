@@ -1,0 +1,20 @@
+{
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128.png": "7811519b572ca40fc253b1bf6abbd29a92db80b8333a9cd3ca61fc5959751040",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png": "ca597024b0fba3f2d35601d4e738f175ddfedd53f0ff65d31918046d7db80ee1",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_16x16.png": "aaaef184a66bffc7f1910e38beedf0531931a09238375a8580ed795ee0e4a3bf",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_16x16@2x.png": "e6b7d9578d5c38c20239e2f74b66d67f7e5915ad31ad841a1cb2ce3617b3db4c",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png": "ca597024b0fba3f2d35601d4e738f175ddfedd53f0ff65d31918046d7db80ee1",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png": "f91244cd753d812ec984a44b5388e31ec32f781f5555917982053f6e90bc3c5d",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_32x32.png": "e6b7d9578d5c38c20239e2f74b66d67f7e5915ad31ad841a1cb2ce3617b3db4c",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_32x32@2x.png": "307cb097048495ba014149a0ccbed9044b0c5edc8bd1a2752ec61fda4694a364",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512.png": "f91244cd753d812ec984a44b5388e31ec32f781f5555917982053f6e90bc3c5d",
+  "TypeWhisper/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png": "c5c9ccf97994f3ada31075580518404778bc3d7cbd1d57e97743e09fc8e1c5ed",
+  "TypeWhisperSafariExtension/Resources/icons/icon-128.png": "7811519b572ca40fc253b1bf6abbd29a92db80b8333a9cd3ca61fc5959751040",
+  "TypeWhisperSafariExtension/Resources/icons/icon-16.png": "aaaef184a66bffc7f1910e38beedf0531931a09238375a8580ed795ee0e4a3bf",
+  "TypeWhisperSafariExtension/Resources/icons/icon-32.png": "e6b7d9578d5c38c20239e2f74b66d67f7e5915ad31ad841a1cb2ce3617b3db4c",
+  "TypeWhisperSafariExtension/Resources/icons/icon-48.png": "db876fc528bce3dcc8eb358513cb7ab31fb2d7af52b3824e42ecf3e8d62e0984",
+  "assets/banner.jpg": "e625f42a21206288d35c1d37e4ef4e7dddc2b65a2995d16c25fd63dbd381a462",
+  "assets/icon-bezel.png": "c3452ad712e3ebdf88f3270d44dcb8e4de2e3a4f2df3f875cf0b1f691a2b4991",
+  "assets/icon.png": "f91244cd753d812ec984a44b5388e31ec32f781f5555917982053f6e90bc3c5d",
+  "assets/menubar-icons.jpg": "84322763cc8bfcab8a30b92a629bbbbbaaf1fe60993f24325e5d5063b6c7e042"
+}

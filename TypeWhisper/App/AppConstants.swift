@@ -277,9 +277,7 @@ enum AppConstants {
 
     static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
     static let buildVersion: String = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
-    private static let githubReleaseTagsURL = URL(
-        string: "https://github.com/TypeWhisper/typewhisper-mac/releases/tag"
-    )!
+    private static let githubReleaseTagsURL = KoeKakuForkPolicy.githubReleaseTagsURL
     static let currentReleaseFingerprint: String = {
         let channel = bundledReleaseChannel()
         return "\(appVersion)+\(buildVersion)@\(channel.rawValue)"
@@ -385,8 +383,16 @@ enum AppConstants {
         /// See https://polar.sh/docs/api-reference/versioning
         static let apiVersion = "2026-10"
         static let apiVersionHeader = "Polar-Version"
-        static let checkoutURL = "https://polar.sh/typewhisper"
-        static let customerPortalURL = "https://polar.sh/typewhisper/portal"
+        static var checkoutURL: String {
+            KoeKakuForkPolicy.isUpstreamServicesEnabled()
+                ? "https://polar.sh/typewhisper"
+                : KoeKakuForkPolicy.repositoryURL.absoluteString
+        }
+        static var customerPortalURL: String {
+            KoeKakuForkPolicy.isUpstreamServicesEnabled()
+                ? "https://polar.sh/typewhisper/portal"
+                : KoeKakuForkPolicy.repositoryURL.absoluteString
+        }
 
         // Business Monthly
         static let checkoutURLIndividual = "https://buy.polar.sh/polar_cl_Yfw7BSIXSNFESlrNPL0fNG8GHPqX9qhmxGce32wZfYJ"
@@ -427,7 +433,10 @@ enum AppConstants {
         }
 
         static func appCheckoutURL(baseURL: String, content: String) -> URL? {
-            attributedCheckoutURL(
+            if !KoeKakuForkPolicy.isUpstreamServicesEnabled(), !AppConstants.isRunningTests {
+                return KoeKakuForkPolicy.repositoryURL
+            }
+            return attributedCheckoutURL(
                 baseURL: baseURL,
                 source: "typewhisper_mac",
                 medium: "app",
@@ -449,11 +458,11 @@ enum AppConstants {
         static let licensingEmailURL = URL(string: "mailto:licensing@typewhisper.com")!
 
         static var pricingURL: URL {
-            URL(string: "\(rootURL)/\(localeSegment)/pricing/")!
+            KoeKakuForkPolicy.sanitizeExternalURL(URL(string: "\(rootURL)/\(localeSegment)/pricing/")!)
         }
 
         static var teamContactURL: URL {
-            URL(string: "\(rootURL)/\(localeSegment)/business/") ?? licensingEmailURL
+            KoeKakuForkPolicy.sanitizeExternalURL(URL(string: "\(rootURL)/\(localeSegment)/business/") ?? licensingEmailURL)
         }
     }
 

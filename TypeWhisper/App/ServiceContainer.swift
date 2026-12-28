@@ -898,10 +898,12 @@ final class ServiceContainer: ObservableObject {
         memoryService.startListening()
 
         #if !APPSTORE
-        // Validate license if needed
-        await licenseService.validateIfNeeded()
-        await licenseService.validateSupporterIfNeeded()
-        await supporterDiscordService.refreshStatusIfNeeded()
+        if KoeKakuForkPolicy.isUpstreamServicesEnabled() {
+            // Validate license if needed
+            await licenseService.validateIfNeeded()
+            await licenseService.validateSupporterIfNeeded()
+            await supporterDiscordService.refreshStatusIfNeeded()
+        }
         #endif
 
         if ContactsDictionaryImportService.isUpdateAtLaunchEnabled() {

@@ -103,15 +103,21 @@
 		</dict>
 	</dict>
 	<key>SUFeedURL</key>
-	<string>https://typewhisper.github.io/typewhisper-mac/appcast.xml</string>
+	<string>$(KOE_KAKU_SPARKLE_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
-	<string>OdAMiN136Ckglxnq4FeLagPjcrZiASYGaeUWBkK6tuc=</string>
+	<string>$(KOE_KAKU_SPARKLE_PUBLIC_ED_KEY)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUSendProfileInfo</key>
+	<false/>
+	<key>KoeKakuEnableUpstreamServices</key>
+	<string>$(KOE_KAKU_ENABLE_UPSTREAM_SERVICES)</string>
 	<key>TypeWhisperReleaseChannel</key>
 	<string>$(TYPEWHISPER_RELEASE_CHANNEL)</string>
 	<key>TypeWhisperReleaseTag</key>
 	<string>$(TYPEWHISPER_RELEASE_TAG)</string>
 	<key>TypeWhisperDiscordClaimBaseURL</key>
-	<string>https://community.typewhisper.com</string>
+	<string></string>
 	<key>AppGroupIdentifier</key>
 	<string>$(APP_GROUP_ID)</string>
 	<key>TypeWhisperICloudContainer</key>
@@ -121,6 +127,6 @@
 	<key>TypeWhisperICloudEnabled</key>
 	<string>$(TYPEWHISPER_ICLOUD_ENABLED)</string>
 	<key>TypeWhisperAccountBaseURL</key>
-	<string>https://app.typewhisper.com</string>
+	<string></string>
 </dict>
 </plist>
