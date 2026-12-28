@@ -279,6 +279,12 @@ final class HotkeyService: ObservableObject, @unchecked Sendable {
         get { cancellationAvailable.withLock { $0 } }
         set { cancellationAvailable.withLock { $0 = newValue } }
     }
+    /// Asked on each Escape press while no dictation can be cancelled: true when the press
+    /// closes the feedback banner on screen (#2293). Called on the main thread.
+    var closesFeedbackOnEscape: () -> Bool = { false }
+    /// Separate from `onCancelPressed`: the action runs after the press was accepted, and a
+    /// dictation that started in between must not be cancelled by it.
+    var onCloseFeedbackPressed: (() -> Void)?
     // Set while the dictation indicator's model menu is open (#1351).
     private let indicatorMenuOpen = OSAllocatedUnfairLock(initialState: false)
     var isIndicatorMenuOpen: Bool {
@@ -861,6 +867,13 @@ final class HotkeyService: ObservableObject, @unchecked Sendable {
     private var failedCarbonHotkeyIDs: Set<UInt32> = []
     private var carbonHotkeyEventHandlerRef: EventHandlerRef?
     private var recentEventTapDispatches: [HotkeyDispatchKey: Date] = [:]
+#if APPSTORE
+    /// Presses and releases the event tap reported that Carbon still has to report. The tap is
+    /// listen-only, so Carbon sees them too, but its copy waits until the main thread is free.
+    /// Starting a dictation can take longer than `monitorDedupWindow`.
+    private var expectedCarbonCopies: [HotkeyDispatchKey: [Date]] = [:]
+    private static let carbonCopyLifetime: TimeInterval = 10
+#endif
     private var capsLockOriginSuppressionUntil: Date?
 
 #if APPSTORE
@@ -1410,6 +1423,9 @@ final class HotkeyService: ObservableObject, @unchecked Sendable {
         }
         tearDownEventTap()
         recentEventTapDispatches.removeAll()
+#if APPSTORE
+        expectedCarbonCopies.removeAll()
+#endif
         capsLockOriginSuppressionUntil = nil
     }
 
@@ -2290,11 +2306,14 @@ final class HotkeyService: ObservableObject, @unchecked Sendable {
         if event.type == .keyDown && event.keyCode == Self.escapeKeyCode {
             cancelPendingHybridModifierHold()
             if isEscapeKeySuppressed { return true }
-            if !isCancellationAvailable {
-                // Disabled mode: Escape is never ours. Pass it straight through
-                // to the foreground app before the push-to-talk interruption
-                // check and slot matching, so it can neither discard a
-                // recording nor fire a hotkey slot.
+            // A shortcut with Escape, such as Option-Escape, never means the banner.
+            let isBareEscape = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+            let closesFeedback = !isCancellationAvailable && isBareEscape && closesFeedbackOnEscape()
+            if !isCancellationAvailable, !closesFeedback {
+                // Nothing to cancel or close, or Disabled mode: Escape is not ours.
+                // Pass it straight through to the foreground app before the
+                // push-to-talk interruption check and slot matching, so it can
+                // neither discard a recording nor fire a hotkey slot.
                 return false
             }
             guard !event.isARepeat else { return false }
@@ -2302,7 +2321,11 @@ final class HotkeyService: ObservableObject, @unchecked Sendable {
             isEscapeKeySuppressed = true
             // The press latch deduplicates fallback delivery without dropping a quick second press.
             performHotkeyAction(source: source) { [weak self] in
-                self?.onCancelPressed?()
+                if closesFeedback {
+                    self?.onCloseFeedbackPressed?()
+                } else {
+                    self?.onCancelPressed?()
+                }
             }
             return true
         }
@@ -2811,14 +2834,47 @@ final class HotkeyService: ObservableObject, @unchecked Sendable {
         }
 
         let dispatchKey = HotkeyDispatchKey(target: target, phase: phase, hotkey: hotkey)
+#if APPSTORE
+        if source == .carbon, isExpectedCarbonCopy(dispatchKey, now: now) {
+            return false
+        }
+#endif
         if let recentDispatch = recentEventTapDispatches[dispatchKey],
            now.timeIntervalSince(recentDispatch) < Self.monitorDedupWindow {
             return false
         }
 
         recentEventTapDispatches[dispatchKey] = now
+#if APPSTORE
+        if source == .eventTap {
+            expectedCarbonCopies[dispatchKey] = pendingCarbonCopies(of: dispatchKey, now: now) + [now]
+        }
+#endif
         return true
     }
+
+#if APPSTORE
+    private func pendingCarbonCopies(of dispatchKey: HotkeyDispatchKey, now: Date) -> [Date] {
+        (expectedCarbonCopies[dispatchKey] ?? []).filter {
+            now.timeIntervalSince($0) < Self.carbonCopyLifetime
+        }
+    }
+
+    /// Whether Carbon reports a press or release that the event tap already handled.
+    private func isExpectedCarbonCopy(_ dispatchKey: HotkeyDispatchKey, now: Date) -> Bool {
+        let copies = pendingCarbonCopies(of: dispatchKey, now: now)
+        expectedCarbonCopies[dispatchKey] = Array(copies.dropFirst())
+        if dispatchKey.phase == .down {
+            // Carbon reports in order, so a release from before this press can no longer follow.
+            // Some are left over: the event tap reports two releases when the modifier is
+            // released before the key, Carbon only one.
+            let pressedAt = copies.first ?? now
+            let release = HotkeyDispatchKey(target: dispatchKey.target, phase: .up, hotkey: dispatchKey.hotkey)
+            expectedCarbonCopies[release]?.removeAll { $0 < pressedAt }
+        }
+        return !copies.isEmpty
+    }
+#endif
 
     private func logFallbackMatchIfNeeded(hotkey: UnifiedHotkey, source: HotkeyEventSource) {
         guard source == .monitor, eventTap != nil, hotkey.mouseButton == nil else { return }

@@ -393,6 +393,16 @@ let package = Package(
             ]
         ),
         .target(
+            name: "OpenAIVectorMemoryPlugin",
+            dependencies: ["TypeWhisperPluginSDK"],
+            path: "Plugins/OpenAIVectorMemoryPlugin",
+            exclude: ["Tests"],
+            resources: [
+                .process("Localizable.xcstrings"),
+                .process("manifest.json"),
+            ]
+        ),
+        .target(
             name: "MemPalacePlugin",
             dependencies: ["TypeWhisperPluginSDK"],
             path: "Plugins/MemPalacePlugin",
@@ -486,6 +496,16 @@ let package = Package(
             name: "FishAudioPlugin",
             dependencies: ["TypeWhisperPluginSDK"],
             path: "Plugins/FishAudioPlugin",
+            exclude: ["Tests"],
+            resources: [
+                .process("Localizable.xcstrings"),
+                .process("manifest.json"),
+            ]
+        ),
+        .target(
+            name: "SpeechifyPlugin",
+            dependencies: ["TypeWhisperPluginSDK"],
+            path: "Plugins/SpeechifyPlugin",
             exclude: ["Tests"],
             resources: [
                 .process("Localizable.xcstrings"),
@@ -855,6 +875,15 @@ let package = Package(
             path: "Plugins/FileMemoryPlugin/Tests"
         ),
         .testTarget(
+            name: "OpenAIVectorMemoryPluginTests",
+            dependencies: [
+                "TypeWhisperPluginSDK",
+                "TypeWhisperPluginSDKTesting",
+                "OpenAIVectorMemoryPlugin",
+            ],
+            path: "Plugins/OpenAIVectorMemoryPlugin/Tests"
+        ),
+        .testTarget(
             name: "LiveTranscriptPluginTests",
             dependencies: [
                 "TypeWhisperPluginSDK",
@@ -934,6 +963,15 @@ let package = Package(
                 "FishAudioPlugin",
             ],
             path: "Plugins/FishAudioPlugin/Tests"
+        ),
+        .testTarget(
+            name: "SpeechifyPluginTests",
+            dependencies: [
+                "TypeWhisperPluginSDK",
+                "TypeWhisperPluginSDKTesting",
+                "SpeechifyPlugin",
+            ],
+            path: "Plugins/SpeechifyPlugin/Tests"
         ),
         .testTarget(
             name: "SmallestAIPluginTests",

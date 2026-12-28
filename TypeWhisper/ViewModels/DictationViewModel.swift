@@ -494,6 +494,9 @@ final class DictationViewModel: ObservableObject {
     @Published var activeAppIcon: NSImage?
     private var actionDisplayDuration: TimeInterval = 3.5
     private let indicatorFeedbackLifetime = IndicatorFeedbackLifetime()
+    /// Whether an indicator panel is on screen. A banner can stay hidden, with the indicator set
+    /// to Never or over a fullscreen app, and must not take Escape from that app then.
+    var isIndicatorOnScreen: () -> Bool = { false }
     private var actionFeedbackAction: ActionFeedbackAction?
     private var isInsertingUndeliveredTranscript = false
     /// Counts dictation insertions, so a paste verification that finishes after a later
@@ -649,6 +652,7 @@ final class DictationViewModel: ObservableObject {
     var endRecordingDisplayActivity: (NSObjectProtocol) -> Void = { ProcessInfo.processInfo.endActivity($0) }
     private var recordingDisplayActivity: NSObjectProtocol?
     private let silenceEndpointMonitor: DictationSilenceEndpointMonitor
+    private let speechGate: DictationSpeechGate
     private let streamingHandler: StreamingHandler
     private let promptPaletteHandler: PromptPaletteHandler
     private let recentTranscriptionPaletteHandler: RecentTranscriptionPaletteHandler
@@ -821,8 +825,10 @@ final class DictationViewModel: ObservableObject {
         primaryTranscriptionRunner: PrimaryTranscriptionRunner? = nil,
         primaryModelLoadWaiter: PrimaryModelLoadWaiter? = nil,
         transcriptionDeadlineProvider: TranscriptionDeadlineProvider? = nil,
-        lastDictationCorrectionPresenter: (any LastDictationCorrectionPresenting)? = nil
+        lastDictationCorrectionPresenter: (any LastDictationCorrectionPresenting)? = nil,
+        speechGate: DictationSpeechGate = DictationSpeechGate()
     ) {
+        self.speechGate = speechGate
         self.audioRecordingService = audioRecordingService
         self.textInsertionService = textInsertionService
         self.hotkeyService = hotkeyService
@@ -920,7 +926,8 @@ final class DictationViewModel: ObservableObject {
             bufferedDurationProvider: { [weak audioRecordingService] in
                 audioRecordingService?.totalBufferDuration ?? 0
             },
-            requestsSpeakerLabels: false
+            requestsSpeakerLabels: false,
+            allowsDictationContext: true
         )
         self.silenceEndpointMonitor = DictationSilenceEndpointMonitor { [weak audioRecordingService] offset in
             audioRecordingService?.getBufferDelta(since: offset) ?? ([], offset)
@@ -1391,6 +1398,10 @@ final class DictationViewModel: ObservableObject {
         await finishTask?.value
     }
 
+    func testingWaitForFeedbackReset() async {
+        await insertingResetTask?.value
+    }
+
     func testingWaitForRecordingStart() async {
         let startTask = recordingStartTask
         await startTask?.value
@@ -1458,6 +1469,12 @@ final class DictationViewModel: ObservableObject {
 
     func apiStopRecording() -> UUID? {
         let sessionID = activeDictationSessionID
+        // The shortcut that started this dictation no longer counts as active, so its next press
+        // starts a new one. While a dictation is processed, the active shortcut belongs to the
+        // one waiting behind it.
+        if state == .recording {
+            hotkeyService.cancelDictation()
+        }
         stopDictation()
         return sessionID
     }
@@ -1857,6 +1874,7 @@ final class DictationViewModel: ObservableObject {
         endTargetAppAccessibilityObservation()
         cancelLiveFieldTranscriptSession()
         streamingHandler.stop()
+        speechGate.cancel()
         stopRecordingTimer()
         let previousCleanup = recordingCleanupTask
         recordingCleanupTask = Task {
@@ -2024,6 +2042,14 @@ final class DictationViewModel: ObservableObject {
 
         hotkeyService.onCancelPressed = { [weak self] in
             self?.handleCancelHotkey()
+        }
+
+        hotkeyService.closesFeedbackOnEscape = { [weak self] in
+            self?.closesFeedbackOnEscape ?? false
+        }
+
+        hotkeyService.onCloseFeedbackPressed = { [weak self] in
+            self?.dismissActionFeedback()
         }
 
         hotkeyService.onPushToTalkInterruption = { [weak self] in
@@ -2391,12 +2417,23 @@ final class DictationViewModel: ObservableObject {
             return trigger.appBundleIdentifiers.isEmpty
                 || trigger.appBundleIdentifiers.contains(initialActiveApp.bundleId ?? "")
         } || websiteExclusionCanChangeSubmit(bundleIdentifier: initialActiveApp.bundleId))
+        let previousCleanup = recordingCleanupTask
+        var immediateAudioStart: Task<Void, Error>?
         if resolveWebsiteBeforeRecording {
             state = .processing
             processingPhase = localizedAppText("Checking website…", de: "Website wird geprüft …")
         } else {
             guard ensureSubmitKeySuppressionAvailable() else { return }
             beginRecordingPreparation()
+            // The start task below runs once the main thread has drawn the indicator. With
+            // nothing to do before the microphone, the audio starts now.
+            if previousCleanup == nil, !needsEarlyWorkflowMatch, !selectedInputUsesBluetooth, !audioDuckingEnabled {
+                recordingUsesBluetoothInput = false
+                recordingRestoresSystemAudio = false
+                immediateAudioStart = audioRecordingService.beginRecordingStart(
+                    requestUptimeNanoseconds: requestUptimeNanoseconds
+                )
+            }
         }
         let requestToFeedbackMs = Self.elapsedMilliseconds(
             from: requestUptimeNanoseconds,
@@ -2406,8 +2443,10 @@ final class DictationViewModel: ObservableObject {
             "Preparing recording input without blocking the main actor: requestToFeedbackMs=\(Self.formatMilliseconds(requestToFeedbackMs), privacy: .public), bluetooth=\(selectedInputUsesBluetooth, privacy: .public)"
         )
         recordingStartTask?.cancel()
-        let previousCleanup = recordingCleanupTask
         recordingStartTask = Task { @MainActor [weak self] in
+            // Cancelling a dictation waits for this task before it stops the audio, so an audio
+            // start that is already running has to settle first.
+            let immediateAudioStartResult = await immediateAudioStart?.result
             guard let self else { return }
             defer {
                 if self.activeDictationSessionID == sessionID || self.activeDictationSessionID == nil {
@@ -2416,7 +2455,12 @@ final class DictationViewModel: ObservableObject {
             }
 
             do {
-                await previousCleanup?.value
+                if let previousCleanup {
+                    await previousCleanup.value
+                    if self.recordingCleanupTask == previousCleanup {
+                        self.recordingCleanupTask = nil
+                    }
+                }
                 try Task.checkCancellation()
                 guard self.activeDictationSessionID == sessionID else { return }
                 self.recordingUsesBluetoothInput = selectedInputUsesBluetooth
@@ -2458,9 +2502,13 @@ final class DictationViewModel: ObservableObject {
                     self.audioDuckingService.prepareDucking()
                     self.recordingRestoresSystemAudio = true
                 }
-                try await self.audioRecordingService.startRecordingAsync(
-                    requestUptimeNanoseconds: requestUptimeNanoseconds
-                )
+                if let immediateAudioStartResult {
+                    try immediateAudioStartResult.get()
+                } else {
+                    try await self.audioRecordingService.startRecordingAsync(
+                        requestUptimeNanoseconds: requestUptimeNanoseconds
+                    )
+                }
                 guard !Task.isCancelled,
                       self.activeDictationSessionID == sessionID,
                       self.state == .recording else {
@@ -2621,6 +2669,9 @@ final class DictationViewModel: ObservableObject {
         recordingStartTime = Date()
         startRecordingTimer()
         startSilenceEndpointMonitorIfNeeded(sessionID: sessionID)
+        speechGate.start { [weak audioRecordingService] offset in
+            audioRecordingService?.getBufferDelta(since: offset) ?? ([], 0)
+        }
 
         let contextStartTimestamp = CFAbsoluteTimeGetCurrent()
         // Match the rule after the audio engine is live. When live-field insertion
@@ -2791,7 +2842,8 @@ final class DictationViewModel: ObservableObject {
         // Resolve browser URL asynchronously after recording has already started.
         // If a more specific URL workflow matches, update the active rule on the fly.
         // A forced workflow skips URL resolution (manual shortcut overrides app matching), unless
-        // Greeting Lines needs the URL to leave web chats alone. Then the URL is only recorded.
+        // Greeting Lines or Paragraphs needs the URL to leave web chats alone. Then the URL is only
+        // recorded.
         let recordsURLOnly = forcedWorkflowId != nil
         guard resolveURL, let bundleId = activeApp.bundleId,
               !recordsURLOnly || GreetingLineBreaker.needsBrowserURL(bundleIdentifier: bundleId) else { return }
@@ -3206,6 +3258,7 @@ final class DictationViewModel: ObservableObject {
             if !didStartTranscriptionTask {
                 endTargetAppAccessibilityObservation()
                 cancelIncrementalWorkflowPostProcessing()
+                startQueuedDictationWithoutWaitingForFeedback()
             }
             stopFinalizationTask = nil
         }
@@ -3216,6 +3269,7 @@ final class DictationViewModel: ObservableObject {
             pendingPushToTalkDiscardMessage = nil
             cancelLiveFieldTranscriptSession()
             streamingHandler.stop()
+            speechGate.cancel()
             lastStreamingParams = nil
             skippedCloudPreviewParams = nil
             stopRecordingTimer()
@@ -3265,6 +3319,14 @@ final class DictationViewModel: ObservableObject {
         }
         logger.info("Stop timing: stopRecording done elapsedMs=\(stopElapsedMs(), privacy: .public), previewTextLength=\(previewText.count, privacy: .public)")
         let recordingIsDigitalSilence = !samples.isEmpty && isDigitalSilence(samples)
+        let rawDuration = Double(samples.count) / AudioRecordingService.targetSampleRate
+        let speechCheckApplies = !recordingIsDigitalSilence && rawDuration >= DictationSpeechGate.minimumDuration
+        var speechVerdict: DictationSpeechGate.Verdict?
+        if hiddenLiveSessionWasDeferred, speechCheckApplies {
+            // This take reaches its engine only now, so a take without speech is not sent.
+            speechVerdict = await speechGate.verdict(for: samples)
+            guard !Task.isCancelled else { return }
+        }
         let liveSessionResultBeforePreviewFallback: TranscriptionResult?
         // A live session that lost audio, failed to finalize or stopped returning text
         // leaves a preview that may miss part of the recording, so the full recording
@@ -3276,6 +3338,7 @@ final class DictationViewModel: ObservableObject {
             streamingHandler.stop()
             liveSessionResultBeforePreviewFallback = nil
         } else if hiddenLiveSessionWasDeferred,
+           speechVerdict != .noSpeech,
            let replayedResult = await transcribeRecordingThroughDeferredLiveSession(samples) {
             liveSessionResultBeforePreviewFallback = replayedResult
         } else if previewFollowedDictationEngine {
@@ -3310,7 +3373,6 @@ final class DictationViewModel: ObservableObject {
         }
 
         let peakLevel = audioRecordingService.peakRawAudioLevel
-        let rawDuration = Double(samples.count) / AudioRecordingService.targetSampleRate
         updateLatencyTrace(sessionID: sessionID) { $0.recordingSeconds = rawDuration }
         if previewFollowedDictationEngine,
            !streamingPreviewWasHidden,
@@ -3333,18 +3395,29 @@ final class DictationViewModel: ObservableObject {
             )
         let hasConfirmedText = hasConfirmedTranscriptionResultText(liveSessionResult)
             || previewEngineConfirmedSpeech
+        if speechCheckApplies, !hasConfirmedText, speechVerdict == nil {
+            speechVerdict = await speechGate.verdict(for: samples)
+            guard !Task.isCancelled else { return }
+        } else {
+            speechGate.cancel()
+        }
         let decision = classifyShortSpeech(
             rawDuration: rawDuration,
             peakLevel: peakLevel,
             hasConfirmedText: hasConfirmedText,
             isDigitalSilence: recordingIsDigitalSilence,
+            speechVerdict: speechVerdict,
             transcribeShortQuietClipsAggressively: transcribeShortQuietClipsAggressively
         )
         let graceApplied = audioRecordingService.lastStopGraceCaptureApplied
         let releaseTail = audioRecordingService.lastStopReleaseTail
+        let usedVoiceProcessing = audioRecordingService.lastStopUsedVoiceProcessing
+        let inputTransport = sessionID.flatMap { dictationLatencyTraces[$0]?.inputTransport } ?? "unknown"
 
-        logger.info(
-            "Stop finalized: rawDuration=\(String(format: "%.3f", rawDuration), privacy: .public)s, bufferedSamples=\(samples.count), peakLevel=\(String(format: "%.4f", peakLevel), privacy: .public), hasPreviewText=\(hasPreviewText, privacy: .public), previewTextLength=\(previewText.count, privacy: .public), hasConfirmedText=\(hasConfirmedText, privacy: .public), stopPolicy=\(stopPolicy.logDescription, privacy: .public), graceApplied=\(graceApplied, privacy: .public), releaseTail=\(releaseTail.logDescription, privacy: .public), decision=\(decision.logDescription, privacy: .public)"
+        // Notice level, unlike the other stop lines: info lines are not written to the
+        // persistent log store, and this one is what a lost take is diagnosed from (#2239).
+        logger.notice(
+            "Stop finalized: rawDuration=\(String(format: "%.3f", rawDuration), privacy: .public)s, bufferedSamples=\(samples.count, privacy: .public), peakLevel=\(String(format: "%.4f", peakLevel), privacy: .public), inputTransport=\(inputTransport, privacy: .public), voiceProcessing=\(usedVoiceProcessing, privacy: .public), hasPreviewText=\(hasPreviewText, privacy: .public), previewTextLength=\(previewText.count, privacy: .public), hasConfirmedText=\(hasConfirmedText, privacy: .public), speechCheck=\(speechVerdict?.rawValue ?? "none", privacy: .public), elapsedMs=\(stopElapsedMs(), privacy: .public), stopPolicy=\(stopPolicy.logDescription, privacy: .public), graceApplied=\(graceApplied, privacy: .public), releaseTail=\(releaseTail.logDescription, privacy: .public), decision=\(decision.logDescription, privacy: .public)"
         )
 
         if decision != .transcribe {
@@ -3368,16 +3441,39 @@ final class DictationViewModel: ObservableObject {
             return
         case .discardNoSpeech:
             cancelLiveFieldTranscriptSession()
-            audioRecordingService.discardActiveRecoveryRecording()
-            logger.info("Peak level too low (\(String(format: "%.4f", peakLevel))) - no speech detected")
             let errorMessage = String(localized: "No speech detected")
             if let sessionID {
                 failDictationSession(id: sessionID, error: errorMessage)
             }
-            showNotchFeedback(
+            guard keepsRecoveryRecordingAfterNoSpeech(
+                rawDuration: rawDuration,
+                isDigitalSilence: recordingIsDigitalSilence
+            ) else {
+                audioRecordingService.discardActiveRecoveryRecording()
+                showNotchFeedback(
+                    message: errorMessage,
+                    icon: "mic.slash",
+                    duration: 2.0
+                )
+                return
+            }
+            // Issue #2239: the check can be wrong about a take this long, so its audio
+            // stays recoverable, and the error log keeps what the check read.
+            let recoveryPreservation = audioRecordingService.preserveActiveRecoveryRecordingResult()
+            let diagnosticCode = Self.noSpeechDiagnosticCode(
+                rawDuration: rawDuration,
+                peakLevel: peakLevel,
+                inputTransport: inputTransport,
+                usedVoiceProcessing: usedVoiceProcessing,
+                speechVerdict: speechVerdict
+            )
+            logger.notice("No speech detected in a long take, recording kept=\(recoveryPreservation.newlyPreservedURL != nil, privacy: .public): \(diagnosticCode, privacy: .public)")
+            errorLogService.addEntry(message: errorMessage, category: "recording", code: diagnosticCode)
+            showRecoveryAwareFeedback(
                 message: errorMessage,
                 icon: "mic.slash",
-                duration: 2.0
+                duration: 2.0,
+                recoveryPreservation: recoveryPreservation
             )
             return
         case .discardDigitalSilence:
@@ -3438,6 +3534,7 @@ final class DictationViewModel: ObservableObject {
                     )
                 }
                 incrementalPostProcessing?.cancel()
+                startQueuedDictationWithoutWaitingForFeedback()
             }
             do {
                 // Only wait for browser URL resolution when something before insertion depends
@@ -3589,7 +3686,7 @@ final class DictationViewModel: ObservableObject {
                     configuredLanguageCandidates: languageCandidates,
                     detectedLanguage: result.detectedLanguage
                 )
-                // Greeting Lines can wait for a browser URL that is still being looked up.
+                // Greeting Lines and Paragraphs can wait for a browser URL that is still being looked up.
                 let browserURLLookup = activeApp.url == nil ? urlResolutionTask : nil
                 // Every LLM request of this dictation, including fallbacks, retries and segments.
                 let llmUsage = LLMUsageLedger()
@@ -4005,9 +4102,7 @@ final class DictationViewModel: ObservableObject {
                 )
 
                 state = .inserting
-                // A hotkey press queued during transcription starts now instead of waiting for
-                // the feedback to expire, as it does when it arrives while feedback is shown.
-                if actionFeedbackMessage != nil, pendingHotkeyDictationStart == nil {
+                if actionFeedbackMessage != nil {
                     startActionFeedbackLifetime(duration: actionDisplayDuration)
                 } else {
                     scheduleInsertingReset(after: .seconds(1.5))
@@ -4626,6 +4721,7 @@ final class DictationViewModel: ObservableObject {
         activeDictationSessionID = nil
         pendingPushToTalkDiscardMessage = nil
         stopSilenceEndpointMonitor()
+        speechGate.cancel()
         // A reset can come while a recording runs, such as a prompt palette error that
         // arrives after a dictation started, so the display is not kept awake past it.
         releaseRecordingDisplayActivity()
@@ -5722,6 +5818,13 @@ final class DictationViewModel: ObservableObject {
             insertUndeliveredTranscript(transcript)
             return
         }
+        // Any other banner keeps the state busy as well, and the shortcut would do nothing until
+        // the banner expires (#2293). A queued dictation would start as the banner closes and
+        // drop the paste, so it stays queued until the feedback that ends the paste is gone.
+        let queuedDictationStart = pendingHotkeyDictationStart
+        pendingHotkeyDictationStart = nil
+        dismissActionFeedback()
+        pendingHotkeyDictationStart = queuedDictationStart
         recentTranscriptionPaletteHandler.insertLatest(currentState: state)
     }
 
@@ -6100,6 +6203,13 @@ final class DictationViewModel: ObservableObject {
             && !isInsertingUndeliveredTranscript && !isProcessingStandaloneWorkflow
     }
 
+    /// Whether Escape closes the feedback banner instead of reaching the foreground app (#2293).
+    private var closesFeedbackOnEscape: Bool {
+        guard canDismissActionFeedback, cancellationBehavior != .disabled, isIndicatorOnScreen() else { return false }
+        // TypeWhisper's own panels, such as the Correct Last Dictation editor, close on Escape.
+        return !(NSApp.keyWindow is NSPanel)
+    }
+
     func dismissActionFeedback() {
         guard canDismissActionFeedback else { return }
         indicatorFeedbackLifetime.finishImmediately()
@@ -6130,6 +6240,22 @@ final class DictationViewModel: ObservableObject {
         }
         if shouldRemainPaused {
             indicatorFeedbackLifetime.setHovered(true)
+        }
+    }
+
+    /// A hotkey press queued while a dictation was processed starts once that dictation has
+    /// ended with a message, such as "No speech recognized", and not when the message expires,
+    /// as it does when it arrives while a message is shown. The user already speaks, and a
+    /// message with a saved recording stays for 12 seconds.
+    private func startQueuedDictationWithoutWaitingForFeedback() {
+        guard !Task.isCancelled, pendingHotkeyDictationStart != nil, canDismissActionFeedback else { return }
+        insertingResetTask?.cancel()
+        insertingResetTask = Task {
+            await Task.yield()
+            // Releasing the shortcut meanwhile cancels the start. The message then stays until
+            // it expires.
+            guard !Task.isCancelled, pendingHotkeyDictationStart != nil else { return }
+            resetDictationState()
         }
     }
 
@@ -6190,6 +6316,17 @@ final class DictationViewModel: ObservableObject {
             errorCode: errorCode,
             action: .openDictationRecovery
         )
+    }
+
+    /// What the no-speech check read for a take, for the error log and the diagnostics export.
+    nonisolated static func noSpeechDiagnosticCode(
+        rawDuration: TimeInterval,
+        peakLevel: Float,
+        inputTransport: String,
+        usedVoiceProcessing: Bool,
+        speechVerdict: DictationSpeechGate.Verdict?
+    ) -> String {
+        "no-speech-detected; duration=\(String(format: "%.1f", rawDuration))s; peakLevel=\(String(format: "%.4f", peakLevel)); input=\(inputTransport); voiceProcessing=\(usedVoiceProcessing); speechCheck=\(speechVerdict?.rawValue ?? "none")"
     }
 
     nonisolated static func errorFeedbackDuration(message: String, baseDuration: TimeInterval) -> TimeInterval {
@@ -6853,6 +6990,32 @@ private let aggressiveQuietClipPeakFloor: Float = 0.003
 // all zeros while a Bluetooth input warms up, so they only count as no speech.
 private let digitalSilenceMinimumDuration: TimeInterval = 1.0
 
+// Issue #2239: a take judged to hold no speech keeps its recovery recording from this
+// length on. Shorter takes are mostly a hotkey pressed by accident or a dictation broken
+// off at once; their recordings would only clutter Dictation Recovery, and losing a few
+// seconds costs no more than saying them again.
+let noSpeechRecoveryMinimumDuration: TimeInterval = 5.0
+
+// The levels below decide only for takes without an answer from `DictationSpeechGate`.
+
+// Issue #2239: from this length on a quiet take goes to the engine even below the
+// no-speech level. Nobody holds a dictation open this long without speaking, and in that
+// time a working input picks up speech, breathing or room sound well above the level. A
+// level this low over a long take points to an input that delivered too little, as when
+// several minutes of normal speech read below it, not to silence.
+private let quietLongTakeTranscriptionMinimumDuration: TimeInterval = 30.0
+
+// Below this the loudest slice of a take of a second or more counts as no speech.
+// The level is the RMS of the loudest capture slice before any microphone gain, not a
+// sample peak: 0.006 is about -44 dBFS.
+private let noSpeechPeakLevel: Float = 0.006
+
+/// Whether a take judged to hold no speech keeps its recording in Dictation Recovery.
+/// Exact zeros (digital silence) never do: there is nothing in them to listen to.
+func keepsRecoveryRecordingAfterNoSpeech(rawDuration: TimeInterval, isDigitalSilence: Bool) -> Bool {
+    !isDigitalSilence && rawDuration >= noSpeechRecoveryMinimumDuration
+}
+
 func isDigitalSilence(_ samples: [Float]) -> Bool {
     !samples.contains { $0 != 0 }
 }
@@ -6862,11 +7025,14 @@ func isRecordingInputSilentSoFar(recordingDuration: TimeInterval, peakLevel: Flo
     recordingDuration >= digitalSilenceMinimumDuration && peakLevel == 0
 }
 
+/// `speechVerdict` is the sound classifier's answer for a take of a second or more. Without
+/// one, because the classifier failed or did not run, the take is judged by its level.
 func classifyShortSpeech(
     rawDuration: TimeInterval,
     peakLevel: Float,
     hasConfirmedText: Bool,
     isDigitalSilence: Bool = false,
+    speechVerdict: DictationSpeechGate.Verdict? = nil,
     transcribeShortQuietClipsAggressively: Bool = true
 ) -> ShortSpeechDecision {
     guard rawDuration >= 0.04 else { return .discardTooShort }
@@ -6885,13 +7051,22 @@ func classifyShortSpeech(
         return .transcribe
     }
 
-    if peakLevel < 0.006 {
+    // Issue #2238: a key click is loud enough for the level check, and a quiet voice is not.
+    switch speechVerdict {
+    case .speech: return .transcribe
+    case .noSpeech: return .discardNoSpeech
+    case .unavailable, nil: break
+    }
+
+    if peakLevel < noSpeechPeakLevel {
+        if rawDuration >= quietLongTakeTranscriptionMinimumDuration {
+            return .transcribe
+        }
         // Aggressive mode extends the short-clip bias past the sub-second window:
         // a quiet peak on a short dictation is more likely quiet speech than
         // silence, and the recognizer returning empty text is a cheaper failure
-        // than discarding real speech. Near-silence is still discarded, and long
-        // recordings keep the strict threshold so extended silence isn't
-        // needlessly transcribed.
+        // than discarding real speech. Near-silence is still discarded, and takes
+        // of 8 to 30 seconds keep the strict threshold.
         if transcribeShortQuietClipsAggressively,
            rawDuration < aggressiveShortDictationMaxDuration,
            peakLevel >= aggressiveQuietClipPeakFloor {

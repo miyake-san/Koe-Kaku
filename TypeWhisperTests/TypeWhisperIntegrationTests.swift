@@ -1807,6 +1807,7 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         let workflowService: WorkflowService
         let dictionaryService: DictionaryService
         let dictationViewModel: DictationViewModel
+        let hotkeyService: HotkeyService
         let audioRecordingService: AudioRecordingService
         let audioDeviceService: AudioDeviceService
         let audioRecorderViewModel: AudioRecorderViewModel
@@ -1823,6 +1824,7 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             workflowService: WorkflowService,
             dictionaryService: DictionaryService,
             dictationViewModel: DictationViewModel,
+            hotkeyService: HotkeyService,
             audioRecordingService: AudioRecordingService,
             audioDeviceService: AudioDeviceService,
             audioRecorderViewModel: AudioRecorderViewModel,
@@ -1838,6 +1840,7 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             self.workflowService = workflowService
             self.dictionaryService = dictionaryService
             self.dictationViewModel = dictationViewModel
+            self.hotkeyService = hotkeyService
             self.audioRecordingService = audioRecordingService
             self.audioDeviceService = audioDeviceService
             self.audioRecorderViewModel = audioRecorderViewModel
@@ -2065,6 +2068,27 @@ final class TypeWhisperIntegrationTests: XCTestCase {
 
         XCTAssertEqual(optionsResponse.status, 204)
         XCTAssertEqual(notFoundResponse.status, 404)
+    }
+
+    func testRouterMatchesPlaceholderRoutesByOneSegment() async {
+        let router = APIRouter(authenticationProvider: { .required(token: "test-token") })
+        router.register("DELETE", "/v1/items/{id}") { .json(["id": $0.lastPathSegment]) }
+        router.register("DELETE", "/v1/items/all") { _ in .json(["id": "exact"]) }
+        let token = ["authorization": "Bearer test-token"]
+
+        let matched = await router.route(Self.apiRequest("/v1/items/42", method: "DELETE", headers: token))
+        let exact = await router.route(Self.apiRequest("/v1/items/all", method: "DELETE", headers: token))
+        let withoutToken = await router.route(Self.apiRequest("/v1/items/42", method: "DELETE"))
+        XCTAssertEqual(try Self.jsonObject(matched)["id"] as? String, "42")
+        XCTAssertEqual(try Self.jsonObject(exact)["id"] as? String, "exact")
+        XCTAssertEqual(withoutToken.status, 401)
+
+        for path in ["/v1/items", "/v1/items/", "/v1/items/42/more", "/v1/items/{id}/x", "/v2/items/42"] {
+            let response = await router.route(Self.apiRequest(path, method: "DELETE", headers: token))
+            XCTAssertEqual(response.status, 404, path)
+        }
+        let otherMethod = await router.route(Self.apiRequest("/v1/items/42", headers: token))
+        XCTAssertEqual(otherMethod.status, 404)
     }
 
     func testRouterRequiresAPITokenForRegisteredRoutes() async throws {
@@ -2700,6 +2724,132 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             await router.route(HTTPRequest(method: "GET", path: "/v1/rules", queryParams: [:], headers: [:], body: Data()))
         )
         XCTAssertEqual((toggledRules["rules"] as? [[String: Any]])?.first?["is_enabled"] as? Bool, false)
+    }
+
+    func testDeleteWorkflowEndpointRemovesTheWorkflowAndItsHotkeys() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        var context: APIContext?
+        defer {
+            context = nil
+            TestSupport.remove(appSupportDirectory)
+        }
+
+        context = await MainActor.run { Self.makeAPIContext(appSupportDirectory: appSupportDirectory) }
+        let apiContext = try XCTUnwrap(context)
+        let router = apiContext.router
+        let hotkey = UnifiedHotkey(keyCode: 15, modifierFlags: NSEvent.ModifierFlags.command.rawValue, isFn: false)
+        let keptHotkey = UnifiedHotkey(keyCode: 17, modifierFlags: NSEvent.ModifierFlags.command.rawValue, isFn: false)
+        let (deletedID, disabledID, keptID) = try await MainActor.run {
+            let service = apiContext.workflowService
+            let deleted = try XCTUnwrap(service.addWorkflow(name: "Temporary", template: .summary, trigger: .hotkey(hotkey)))
+            let disabled = try XCTUnwrap(service.addWorkflow(
+                name: "Disabled", template: .summary, trigger: .manual(), isEnabled: false
+            ))
+            let kept = try XCTUnwrap(service.addWorkflow(name: "Kept", template: .summary, trigger: .hotkey(keptHotkey)))
+            return (deleted.id, disabled.id, kept.id)
+        }
+        let registeredID = await MainActor.run {
+            apiContext.hotkeyService.isHotkeyAssignedToWorkflow(hotkey, excludingWorkflowId: nil)
+        }
+        XCTAssertEqual(registeredID, deletedID)
+
+        let malformed = await router.route(Self.apiRequest("/v1/workflows/not-a-uuid", method: "DELETE"))
+        let unknown = await router.route(Self.apiRequest("/v1/workflows/\(UUID().uuidString)", method: "DELETE"))
+        XCTAssertEqual(malformed.status, 400)
+        XCTAssertEqual(unknown.status, 404)
+        let countAfterRejections = await MainActor.run { apiContext.workflowService.workflows.count }
+        XCTAssertEqual(countAfterRejections, 3)
+
+        let deleted = await router.route(Self.apiRequest("/v1/workflows/\(deletedID.uuidString)", method: "DELETE"))
+        XCTAssertEqual(deleted.status, 200)
+        XCTAssertEqual(try Self.jsonObject(deleted)["id"] as? String, deletedID.uuidString)
+        let deletedDisabled = await router.route(
+            Self.apiRequest("/v1/workflows/\(disabledID.uuidString)", method: "DELETE")
+        )
+        XCTAssertEqual(deletedDisabled.status, 200)
+        let deletedAgain = await router.route(
+            Self.apiRequest("/v1/workflows/\(deletedID.uuidString)", method: "DELETE")
+        )
+        XCTAssertEqual(deletedAgain.status, 404)
+
+        await MainActor.run {
+            XCTAssertEqual(apiContext.workflowService.workflows.map(\.id), [keptID])
+            XCTAssertNil(apiContext.hotkeyService.isHotkeyAssignedToWorkflow(hotkey, excludingWorkflowId: nil))
+            XCTAssertEqual(
+                apiContext.hotkeyService.isHotkeyAssignedToWorkflow(keptHotkey, excludingWorkflowId: nil),
+                keptID
+            )
+            let reloaded = WorkflowService(appSupportDirectory: appSupportDirectory)
+            XCTAssertEqual(reloaded.workflows.map(\.id), [keptID])
+        }
+    }
+
+    /// The running dictation holds the workflow it started with.
+    func testDictationFinishesWhenItsWorkflowIsDeletedThroughTheAPI() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        var context: APIContext?
+        defer {
+            MockTranscriptionPlugin.reset()
+            context = nil
+            TestSupport.remove(appSupportDirectory)
+        }
+
+        MockTranscriptionPlugin.reset()
+        context = await MainActor.run {
+            Self.makeAPIContext(appSupportDirectory: appSupportDirectory, withMockTranscriptionPlugin: true)
+        }
+        let apiContext = try XCTUnwrap(context)
+        let router = apiContext.router
+        let workflowID = try await MainActor.run {
+            apiContext.audioRecordingService.hasMicrophonePermissionOverride = true
+            apiContext.audioRecordingService.inputAvailabilityOverride = { _ in true }
+            apiContext.audioRecordingService.startRecordingOverride = {}
+            apiContext.audioRecordingService.stopRecordingOverride = { _ in
+                Array(repeating: 0.25, count: Int(AudioRecordingService.targetSampleRate))
+            }
+            apiContext.textInsertionService.accessibilityGrantedOverride = true
+            apiContext.textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+            apiContext.textInsertionService.selectedTextOverride = { nil }
+            apiContext.textInsertionService.focusedTextElementOverride = { nil }
+            apiContext.textInsertionService.pasteSimulatorOverride = {}
+            return try XCTUnwrap(apiContext.workflowService.addWorkflow(
+                name: "Temporary",
+                template: .dictation,
+                trigger: .manual()
+            )).id.uuidString
+        }
+
+        let start = try Self.jsonObject(await router.route(HTTPRequest(
+            method: "POST",
+            path: "/v1/dictation/start",
+            queryParams: [:],
+            headers: ["content-type": "application/json"],
+            body: try JSONSerialization.data(withJSONObject: ["workflow_id": workflowID])
+        )))
+        let sessionID = try XCTUnwrap(start["id"] as? String)
+        XCTAssertEqual(start["workflow_id"] as? String, workflowID)
+
+        let deleted = await router.route(Self.apiRequest("/v1/workflows/\(workflowID)", method: "DELETE"))
+        XCTAssertEqual(deleted.status, 200)
+        let status = try Self.jsonObject(await router.route(Self.apiRequest("/v1/dictation/status")))
+        XCTAssertEqual(status["state"] as? String, "recording")
+        XCTAssertEqual(status["active_workflow"] as? String, "Temporary")
+
+        _ = await router.route(Self.apiRequest("/v1/dictation/stop", method: "POST"))
+        var session: [String: Any] = [:]
+        for _ in 0..<80 {
+            session = try Self.jsonObject(await router.route(HTTPRequest(
+                method: "GET",
+                path: "/v1/dictation/transcription",
+                queryParams: ["id": sessionID],
+                headers: [:],
+                body: Data()
+            )))
+            if session["status"] as? String == "completed" { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session["status"] as? String, "completed")
+        XCTAssertEqual((session["transcription"] as? [String: Any])?["text"] as? String, "transcribed")
     }
 
     func testSettingsBackupEndpointsExportImportAndRejectInvalidFiles() async throws {
@@ -10038,6 +10188,114 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         XCTAssertEqual(startCount, 1)
     }
 
+    /// A dictation without a text ends with a message that stays for up to 12 seconds. A hotkey
+    /// press queued meanwhile starts right away, and the kept recording is not lost.
+    @MainActor
+    func testFeedbackOfADictationWithoutTextDoesNotDelayQueuedHotkeyStart() async throws {
+        for outcome in ["noText", "error", "discarded"] {
+            let directory = try TestSupport.makeTemporaryDirectory()
+            defer {
+                MockTranscriptionPlugin.reset()
+                TestSupport.remove(directory)
+            }
+            MockTranscriptionPlugin.reset()
+            MockTranscriptionPlugin.setResponseText("")
+            MockTranscriptionPlugin.setHang(seconds: 0.1)
+            if outcome == "error" { MockTranscriptionPlugin.setFailureMessage("Server error") }
+            let recoveryStore = DictationRecoveryAudioStore(
+                directory: directory.appendingPathComponent("dictation-recovery", isDirectory: true),
+                retentionPolicy: .never
+            )
+            let context = Self.makeDictationContext(
+                appSupportDirectory: directory,
+                audioRecordingRecoveryAudioStore: recoveryStore
+            )
+            let viewModel = context.dictationViewModel
+            viewModel.soundFeedbackEnabled = false
+            viewModel.spokenFeedbackEnabled = false
+            let samples = outcome == "discarded"
+                ? [] : [Float](repeating: 0.25, count: Int(AudioRecordingService.targetSampleRate))
+            var startCount = 0
+            context.audioRecordingService.hasMicrophonePermissionOverride = true
+            context.audioRecordingService.inputAvailabilityOverride = { _ in true }
+            context.audioRecordingService.startRecordingOverride = { startCount += 1 }
+            context.audioRecordingService.stopRecordingOverride = { _ in samples }
+            context.textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+            context.textInsertionService.selectedTextOverride = { nil }
+            var messages: [String] = []
+            let subscription = viewModel.$actionFeedbackMessage.compactMap { $0 }.sink { messages.append($0) }
+            defer { subscription.cancel() }
+
+            _ = viewModel.apiStartRecording()
+            await viewModel.testingWaitForRecordingStart()
+            recoveryStore.startNewRecording()
+            recoveryStore.append(samples)
+            _ = viewModel.apiStopRecording()
+            XCTAssertEqual(viewModel.state, .processing, outcome)
+            context.hotkeyService.onDictationStart?(DispatchTime.now().uptimeNanoseconds)
+
+            // The shortest of these messages lasts 1.8 seconds.
+            for _ in 0..<120 where startCount < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            await viewModel.testingWaitForRecordingStart()
+            XCTAssertEqual(startCount, 2, outcome)
+            XCTAssertEqual(viewModel.state, .recording, outcome)
+            XCTAssertEqual(messages.count, 1, outcome)
+            XCTAssertEqual(recoveryStore.recoveryURLs.count, outcome == "discarded" ? 0 : 1, outcome)
+            viewModel.handleCancelHotkey()
+        }
+    }
+
+    /// Releasing push-to-talk just as the last dictation ends cancels the queued start. No new
+    /// recording replaces the message then, so it stays.
+    @MainActor
+    func testFeedbackStaysWhenTheQueuedHotkeyStartIsCancelledAsItAppears() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer {
+            MockTranscriptionPlugin.reset()
+            TestSupport.remove(directory)
+        }
+        MockTranscriptionPlugin.reset()
+        MockTranscriptionPlugin.setResponseText("")
+        MockTranscriptionPlugin.setHang(seconds: 0.1)
+        let context = Self.makeDictationContext(appSupportDirectory: directory)
+        let viewModel = context.dictationViewModel
+        viewModel.soundFeedbackEnabled = false
+        viewModel.spokenFeedbackEnabled = false
+        var startCount = 0
+        context.audioRecordingService.hasMicrophonePermissionOverride = true
+        context.audioRecordingService.inputAvailabilityOverride = { _ in true }
+        context.audioRecordingService.startRecordingOverride = { startCount += 1 }
+        context.audioRecordingService.stopRecordingOverride = { _ in
+            Array(repeating: 0.25, count: Int(AudioRecordingService.targetSampleRate))
+        }
+        context.textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+        context.textInsertionService.selectedTextOverride = { nil }
+
+        _ = viewModel.apiStartRecording()
+        await viewModel.testingWaitForRecordingStart()
+        _ = viewModel.apiStopRecording()
+        context.hotkeyService.onDictationStart?(DispatchTime.now().uptimeNanoseconds)
+        // Queued behind the end of the dictation and ahead of the reset it schedules.
+        let released = expectation(description: "Shortcut released")
+        let subscription = viewModel.$actionFeedbackMessage.compactMap { $0 }.first().sink { _ in
+            Task { @MainActor in
+                context.hotkeyService.onDictationStop?()
+                released.fulfill()
+            }
+        }
+        defer { subscription.cancel() }
+        await fulfillment(of: [released], timeout: 5)
+        await viewModel.testingWaitForFeedbackReset()
+
+        XCTAssertNotNil(viewModel.actionFeedbackMessage)
+        XCTAssertEqual(viewModel.state, .inserting)
+        XCTAssertEqual(startCount, 1)
+        viewModel.dismissActionFeedback()
+        XCTAssertEqual(viewModel.state, .idle)
+    }
+
     /// Without Accessibility every dictation ends with the paste hint. A hotkey press queued
     /// during transcription must not wait for that hint to expire.
     @MainActor
@@ -11692,6 +11950,41 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         )
         await Self.waitForDictationSessionToFinish(viewModel, id: sessionID)
         XCTAssertEqual(probe.stopPolicies, [AudioRecordingService.StopPolicy.finalizeShortSpeech().logDescription])
+    }
+
+    /// The HTTP API can stop a dictation that a shortcut started. The shortcut must not take its
+    /// next press for the stop of that dictation.
+    @MainActor
+    func testNextShortcutPressAfterAnAPIStopStartsANewDictation() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        var dictationContext: DictationContext?
+        defer {
+            dictationContext = nil
+            TestSupport.remove(appSupportDirectory)
+            Self.restoreSilenceStopDefaults()
+        }
+        let probe = SilenceStopProbe()
+        dictationContext = Self.makeSilenceStopContext(
+            appSupportDirectory: appSupportDirectory,
+            silenceStopEnabled: false,
+            probe: probe
+        )
+        let context = try XCTUnwrap(dictationContext)
+        let viewModel = context.dictationViewModel
+
+        try await Self.startSilenceStopDictation(context, slot: .toggle, releaseAfterPress: true)
+        let sessionID = try XCTUnwrap(viewModel.apiStopRecording())
+        XCTAssertNil(context.hotkeyService.currentMode)
+        await Self.waitForDictationSessionToFinish(viewModel, id: sessionID)
+
+        try await Self.startSilenceStopDictation(
+            context,
+            slot: .toggle,
+            hotkey: Self.silenceStopRestartHotkey,
+            releaseAfterPress: true
+        )
+        XCTAssertEqual(context.hotkeyService.currentMode, .toggle)
+        XCTAssertNotEqual(viewModel.apiStopRecording(), sessionID)
     }
 
     @MainActor
@@ -14035,7 +14328,17 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         }
         context.textInsertionService.accessibilityGrantedOverride = true
         context.textInsertionService.selectedTextOverride = { nil }
-        context.textInsertionService.pasteSimulatorOverride = {}
+        // A word after the cursor would legitimately add a separator. Use an empty
+        // field rather than the focused text on the Mac running this test.
+        let field = AXUIElementCreateApplication(getpid())
+        var fieldText = ""
+        context.textInsertionService.focusedTextElementOverride = { field }
+        context.textInsertionService.focusedTextStateOverride = { _ in
+            (value: fieldText, selectedText: nil, selectedRange: NSRange(location: fieldText.utf16.count, length: 0))
+        }
+        context.textInsertionService.pasteSimulatorOverride = {
+            fieldText = pasteboard.string(forType: .string) ?? ""
+        }
 
         let sessionID = context.dictationViewModel.apiStartRecording()
         await context.dictationViewModel.testingWaitForRecordingStart()
@@ -14051,6 +14354,7 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         let session = try XCTUnwrap(context.dictationViewModel.apiDictationSession(id: sessionID))
         XCTAssertEqual(session.status, .completed)
         XCTAssertEqual(pasteboard.string(forType: .string), "transcribed")
+        XCTAssertEqual(fieldText, "transcribed")
         XCTAssertEqual(session.transcription?.text, "transcribed")
         XCTAssertEqual(context.historyService.recentRecords.first?.finalText, "transcribed")
         XCTAssertEqual(
@@ -16732,7 +17036,8 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             speechFeedbackService: speechFeedbackService,
             accessibilityAnnouncementService: accessibilityAnnouncementService,
             errorLogService: errorLogService,
-            mediaPlaybackService: MediaPlaybackService(startListening: false)
+            mediaPlaybackService: MediaPlaybackService(startListening: false),
+            speechGate: .withoutClassifier
         )
         dictationViewModel.soundFeedbackEnabled = false
         dictationViewModel.spokenFeedbackEnabled = false
@@ -17117,6 +17422,155 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         XCTAssertFalse(context.dictationViewModel.actionFeedbackIsError)
     }
 
+    /// Issue #2239: a take of 5 s or more judged to hold no speech keeps its recording and
+    /// writes what the level check read to the error log; a shorter one leaves nothing behind.
+    @MainActor
+    func testNoSpeechTakeKeepsRecoveryRecordingOnlyFromFiveSeconds() async throws {
+        let longTake = try await finishNoSpeechTake(seconds: 10)
+        let noSpeechMessage = try TestSupport.localizedCatalogValueForCurrentLocale(for: "No speech detected")
+        let recoveryMessage = try TestSupport.localizedCatalogValueForCurrentLocale(
+            for: "The recording was saved to Dictation Recovery."
+        )
+        let openRecoveryTitle = try TestSupport.localizedCatalogValueForCurrentLocale(for: "Open Recovery")
+        XCTAssertEqual(longTake.status, .failed)
+        XCTAssertEqual(longTake.error, noSpeechMessage)
+        XCTAssertEqual(longTake.engineCalls, 0)
+        XCTAssertEqual(longTake.recoveryCount, 1)
+        XCTAssertEqual(longTake.feedback, "\(noSpeechMessage)\n\(recoveryMessage)")
+        XCTAssertEqual(longTake.actionTitle, openRecoveryTitle)
+        let entry = try XCTUnwrap(longTake.errorLogEntries.first)
+        XCTAssertEqual(longTake.errorLogEntries.count, 1)
+        XCTAssertEqual(entry.category, "recording")
+        XCTAssertEqual(entry.message, noSpeechMessage)
+        XCTAssertEqual(
+            entry.code,
+            "no-speech-detected; duration=10.0s; peakLevel=0.0020; input=builtIn; voiceProcessing=false; speechCheck=unavailable"
+        )
+
+        let shortTake = try await finishNoSpeechTake(seconds: 3)
+        XCTAssertEqual(shortTake.status, .failed)
+        XCTAssertEqual(shortTake.error, noSpeechMessage)
+        XCTAssertEqual(shortTake.recoveryCount, 0)
+        XCTAssertEqual(shortTake.feedback, noSpeechMessage)
+        XCTAssertNil(shortTake.actionTitle)
+        XCTAssertTrue(shortTake.errorLogEntries.isEmpty)
+    }
+
+    /// Issue #2238: a take the sound classifier hears no speech in is not transcribed, however
+    /// loud it is, and is handled like any other take without speech.
+    @MainActor
+    func testLoudTakeWithoutSpeechSkipsTheEngineAndKeepsItsRecording() async throws {
+        let longTake = try await finishNoSpeechTake(
+            seconds: 40, level: 0.2, speechGate: .answering(holdsSpeech: false)
+        )
+        XCTAssertEqual(longTake.status, .failed)
+        XCTAssertEqual(
+            longTake.error,
+            try TestSupport.localizedCatalogValueForCurrentLocale(for: "No speech detected")
+        )
+        XCTAssertEqual(longTake.engineCalls, 0)
+        XCTAssertEqual(longTake.recoveryCount, 1)
+        let code = try XCTUnwrap(longTake.errorLogEntries.first?.code)
+        XCTAssertTrue(code.hasSuffix("speechCheck=noSpeech"), code)
+
+        let shortTake = try await finishNoSpeechTake(
+            seconds: 3, level: 0.2, speechGate: .answering(holdsSpeech: false)
+        )
+        XCTAssertEqual(shortTake.engineCalls, 0)
+        XCTAssertEqual(shortTake.recoveryCount, 0)
+    }
+
+    /// Issues #2238 and #2239: heard speech goes to the engine below the no-speech level.
+    @MainActor
+    func testQuietTakeWithSpeechReachesTheEngine() async throws {
+        let take = try await finishNoSpeechTake(seconds: 10, speechGate: .answering(holdsSpeech: true))
+
+        XCTAssertEqual(take.status, .completed)
+        XCTAssertEqual(take.engineCalls, 1)
+    }
+
+    /// Without a verdict a take at a normal level is transcribed as before.
+    @MainActor
+    func testTakeIsTranscribedWhenTheClassifierFails() async throws {
+        let take = try await finishNoSpeechTake(seconds: 3, level: 0.2, speechGate: .withoutClassifier)
+
+        XCTAssertEqual(take.status, .completed)
+        XCTAssertEqual(take.engineCalls, 1)
+    }
+
+    /// Stops a dictation of constant samples, by default below every no-speech level.
+    @MainActor
+    private func finishNoSpeechTake(
+        seconds: Double,
+        level: Float = 0.002,
+        speechGate: DictationSpeechGate = .withoutClassifier
+    ) async throws -> (
+        status: DictationSessionSnapshot.Status?,
+        error: String?,
+        feedback: String?,
+        actionTitle: String?,
+        engineCalls: Int,
+        recoveryCount: Int,
+        errorLogEntries: [ErrorLogEntry]
+    ) {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        let recoveryStore = DictationRecoveryAudioStore(
+            directory: appSupportDirectory.appendingPathComponent("dictation-recovery", isDirectory: true),
+            retentionPolicy: .never
+        )
+        var dictationContext: DictationContext?
+        defer {
+            dictationContext = nil
+            MockTranscriptionPlugin.reset()
+            TestSupport.remove(appSupportDirectory)
+        }
+
+        MockTranscriptionPlugin.reset()
+        // A fake built-in default input pins the route, so the Mac's real input cannot change the log.
+        let inputDeviceID: AudioDeviceID = 70_902
+        dictationContext = Self.makeDictationContext(
+            appSupportDirectory: appSupportDirectory,
+            audioDeviceTransportResolver: FakeAudioDeviceTransportResolver(
+                transports: [inputDeviceID: kAudioDeviceTransportTypeBuiltIn]
+            ),
+            audioDeviceBluetoothInputRouteStabilizer: FakeBluetoothInputRouteStabilizer { _, _ in true },
+            audioDeviceDefaultInputController: APIFakeAudioInputDeviceDefaultController(defaultInputDeviceID: inputDeviceID),
+            audioRecordingBluetoothInputRouteStabilizer: FakeBluetoothInputRouteStabilizer { _, _ in true },
+            audioRecordingRecoveryAudioStore: recoveryStore,
+            speechGate: speechGate
+        )
+        let context = try XCTUnwrap(dictationContext)
+        context.audioDeviceService.inputDevices = [
+            AudioInputDevice(deviceID: inputDeviceID, name: "Test Microphone", uid: "no-speech-test-microphone")
+        ]
+        let samples = [Float](repeating: level, count: Int(seconds * AudioRecordingService.targetSampleRate))
+        context.audioRecordingService.hasMicrophonePermissionOverride = true
+        context.audioRecordingService.inputAvailabilityOverride = { _ in true }
+        context.audioRecordingService.startRecordingOverride = {}
+        context.audioRecordingService.stopRecordingOverride = { _ in samples }
+        context.textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+        context.textInsertionService.selectedTextOverride = { nil }
+        context.textInsertionService.accessibilityGrantedOverride = true
+        context.textInsertionService.pasteSimulatorOverride = {}
+
+        let sessionID = context.dictationViewModel.apiStartRecording()
+        await context.dictationViewModel.testingWaitForRecordingStart()
+        recoveryStore.append(samples)
+        _ = context.dictationViewModel.apiStopRecording()
+        await Self.waitForDictationSessionToFinish(context.dictationViewModel, id: sessionID)
+
+        let session = context.dictationViewModel.apiDictationSession(id: sessionID)
+        return (
+            session?.status,
+            session?.error,
+            context.dictationViewModel.actionFeedbackMessage,
+            context.dictationViewModel.actionFeedbackActionTitle,
+            MockTranscriptionPlugin.transcribeCallCount,
+            recoveryStore.recoveryURLs.count,
+            ErrorLogService(appSupportDirectory: appSupportDirectory).entries
+        )
+    }
+
     /// An API start replaces the Dictation Recovery banner and keeps the saved recording (#1959).
     @MainActor
     func testAPIStartReplacesRecoveryFeedbackAndKeepsRecovery() async throws {
@@ -17201,9 +17655,8 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         await viewModel.testingWaitForRecordingCleanup()
     }
 
-    /// A hotkey start queued during processing keeps priority over an API start, both while
-    /// the resulting "No speech recognized" banner is shown and once the reset sets the state
-    /// to idle.
+    /// A hotkey start queued during processing keeps priority over an API start, from the
+    /// resulting "No speech recognized" banner until the queued dictation records.
     @MainActor
     func testAPIStartWaitsForQueuedHotkeyStart() async throws {
         let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
@@ -17242,21 +17695,22 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         context.hotkeyService.onDictationStart?(DispatchTime.now().uptimeNanoseconds)
 
         let noSpeechMessage = try TestSupport.localizedCatalogValueForCurrentLocale(for: "No speech recognized")
-        for _ in 0..<80 where viewModel.actionFeedbackMessage?.hasPrefix(noSpeechMessage) != true {
-            try await Task.sleep(for: .milliseconds(25))
+        var showedNoSpeechBanner = false
+        let feedbackSubscription = viewModel.$actionFeedbackMessage.sink { message in
+            if message?.hasPrefix(noSpeechMessage) == true { showedNoSpeechBanner = true }
         }
+        defer { feedbackSubscription.cancel() }
+        // Yielding instead of sleeping also looks at the moment between the banner and the
+        // queued start, when the reset has already set the state to idle.
+        var acceptedAPIStart = false
+        let deadline = ContinuousClock.now + .seconds(5)
+        while viewModel.state != .recording, ContinuousClock.now < deadline {
+            acceptedAPIStart = acceptedAPIStart || viewModel.canStartAPIRecording
+            await Task.yield()
+        }
+        XCTAssertTrue(showedNoSpeechBanner)
+        XCTAssertFalse(acceptedAPIStart)
         XCTAssertEqual(viewModel.apiDictationSession(id: sessionID)?.status, .failed)
-        XCTAssertTrue(viewModel.actionFeedbackMessage?.hasPrefix(noSpeechMessage) == true)
-        XCTAssertTrue(viewModel.canDismissActionFeedback)
-        // The banner alone could be replaced, but the queued hotkey start comes first.
-        XCTAssertFalse(viewModel.canStartAPIRecording)
-
-        // Ending the banner resets to idle before the queued start runs; the API still waits.
-        viewModel.dismissActionFeedback()
-        XCTAssertFalse(viewModel.canStartAPIRecording)
-        for _ in 0..<100 where startCount.withLock({ $0 }) < 2 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
         await viewModel.testingWaitForRecordingStart()
         XCTAssertEqual(startCount.withLock { $0 }, 2)
         XCTAssertEqual(viewModel.state, .recording)
@@ -17746,7 +18200,8 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             speechFeedbackService: speechFeedbackService,
             accessibilityAnnouncementService: accessibilityAnnouncementService,
             errorLogService: errorLogService,
-            mediaPlaybackService: MediaPlaybackService(startListening: false)
+            mediaPlaybackService: MediaPlaybackService(startListening: false),
+            speechGate: .withoutClassifier
         )
         let audioRecorderViewModel = AudioRecorderViewModel(
             recorderService: audioRecorderService,
@@ -17799,6 +18254,7 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             workflowService: workflowService,
             dictionaryService: dictionaryService,
             dictationViewModel: dictationViewModel,
+            hotkeyService: hotkeyService,
             audioRecordingService: audioRecordingService,
             audioDeviceService: audioDeviceService,
             audioRecorderViewModel: audioRecorderViewModel,
@@ -17995,7 +18451,8 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         workflowTextProcessingService: WorkflowTextProcessingService? = nil,
         transcriptionDeadline: TimeInterval? = nil,
         accessibilityAnnouncementService: AccessibilityAnnouncementService? = nil,
-        lastDictationCorrectionPresenter: (any LastDictationCorrectionPresenting)? = nil
+        lastDictationCorrectionPresenter: (any LastDictationCorrectionPresenting)? = nil,
+        speechGate: DictationSpeechGate = .withoutClassifier
     ) -> DictationContext {
         EventBus.shared = EventBus()
         PluginManager.shared = PluginManager(appSupportDirectory: appSupportDirectory)
@@ -18129,7 +18586,8 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             transcriptionDeadlineProvider: transcriptionDeadline.map { deadline -> DictationViewModel.TranscriptionDeadlineProvider in
                 { _ in deadline }
             },
-            lastDictationCorrectionPresenter: lastDictationCorrectionPresenter
+            lastDictationCorrectionPresenter: lastDictationCorrectionPresenter,
+            speechGate: speechGate
         )
         dictationViewModel.soundFeedbackEnabled = false
         dictationViewModel.spokenFeedbackEnabled = false
@@ -22017,6 +22475,156 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         }
     }
 
+    /// Escape closes a feedback banner as its close button does, but only a banner on screen, and
+    /// it stays with the foreground app while cancellation is disabled (#2293).
+    @MainActor
+    func testEscapeClosesAFeedbackBannerOnScreen() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(directory) }
+        let context = Self.makeDictationContext(appSupportDirectory: directory)
+        let viewModel = context.dictationViewModel
+        let originalBehavior = viewModel.cancellationBehavior
+        defer { viewModel.cancellationBehavior = originalBehavior }
+        let down = try makeKeyboardEvent(keyCode: 0x35, keyDown: true, flags: [])
+        let up = try makeKeyboardEvent(keyCode: 0x35, keyDown: false, flags: [])
+        let optionDown = try makeKeyboardEvent(keyCode: 0x35, keyDown: true, flags: .maskAlternate)
+
+        for behavior in CancellationBehavior.allCases {
+            viewModel.cancellationBehavior = behavior
+            viewModel.showPaletteFeedback(message: "Banner", icon: "xmark", duration: 30, isError: false, category: nil)
+
+            viewModel.isIndicatorOnScreen = { false }
+            XCTAssertFalse(context.hotkeyService.processEventForTesting(down, source: .monitor), behavior.rawValue)
+            XCTAssertFalse(context.hotkeyService.processEventForTesting(up, source: .monitor), behavior.rawValue)
+            viewModel.isIndicatorOnScreen = { true }
+            XCTAssertFalse(context.hotkeyService.processEventForTesting(optionDown, source: .monitor), behavior.rawValue)
+            XCTAssertEqual(viewModel.actionFeedbackMessage, "Banner", behavior.rawValue)
+
+            let closes = behavior != .disabled
+            XCTAssertEqual(context.hotkeyService.processEventForTesting(down, source: .monitor), closes, behavior.rawValue)
+            XCTAssertEqual(context.hotkeyService.processEventForTesting(up, source: .monitor), closes, behavior.rawValue)
+            XCTAssertEqual(viewModel.state, closes ? .idle : .inserting, behavior.rawValue)
+            XCTAssertEqual(viewModel.actionFeedbackMessage, closes ? nil : "Banner", behavior.rawValue)
+
+            // Without a banner, the next Escape reaches the foreground app.
+            viewModel.dismissActionFeedback()
+            XCTAssertFalse(context.hotkeyService.processEventForTesting(down, source: .monitor), behavior.rawValue)
+        }
+    }
+
+    /// The event tap accepts a press before its action runs. A dictation that starts in between,
+    /// such as one from the HTTP API, is not cancelled by an Escape meant for the banner.
+    @MainActor
+    func testEscapeForAFeedbackBannerDoesNotCancelADictationStartedMeanwhile() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(directory) }
+        let context = Self.makeDictationContext(appSupportDirectory: directory)
+        let viewModel = context.dictationViewModel
+        let originalBehavior = viewModel.cancellationBehavior
+        defer { viewModel.cancellationBehavior = originalBehavior }
+        viewModel.cancellationBehavior = .singleEscape
+        viewModel.isIndicatorOnScreen = { true }
+        viewModel.showPaletteFeedback(message: "Banner", icon: "xmark", duration: 30, isError: false, category: nil)
+
+        let down = try makeKeyboardEvent(keyCode: 0x35, keyDown: true, flags: [])
+        XCTAssertTrue(context.hotkeyService.processEventForTesting(down, source: .eventTap))
+        viewModel.state = .recording
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+
+        XCTAssertEqual(viewModel.state, .recording)
+    }
+
+    /// The paste-last-transcription shortcut replaces a feedback banner instead of doing nothing
+    /// until the banner expires (#2293).
+    @MainActor
+    func testPasteLastTranscriptionReplacesAFeedbackBanner() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(directory) }
+        let context = Self.makeDictationContext(appSupportDirectory: directory)
+        let pasteboard = NSPasteboard.withUniqueName()
+        let pasted = expectation(description: "Last transcription pasted")
+        context.textInsertionService.pasteboardProvider = { pasteboard }
+        context.textInsertionService.accessibilityGrantedOverride = true
+        context.textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+        context.textInsertionService.focusedTextElementOverride = { nil }
+        context.textInsertionService.pasteSimulatorOverride = {
+            XCTAssertEqual(pasteboard.string(forType: .string), "A dictation")
+            pasted.fulfill()
+        }
+        context.historyService.addRecord(
+            rawText: "A dictation",
+            finalText: "A dictation",
+            appName: nil,
+            appBundleIdentifier: nil,
+            durationSeconds: 1,
+            language: "en",
+            engineUsed: "test"
+        )
+        let viewModel = context.dictationViewModel
+        viewModel.showPaletteFeedback(message: "Banner", icon: "xmark", duration: 30, isError: false, category: nil)
+
+        viewModel.pasteLastTranscription()
+
+        XCTAssertNotEqual(viewModel.actionFeedbackMessage, "Banner")
+        await fulfillment(of: [pasted], timeout: 2)
+    }
+
+    /// A hotkey press during transcription queues a dictation, and "No speech recognized" can
+    /// then show with that dictation still waiting.
+    @MainActor
+    func testPasteLastTranscriptionOnAFeedbackBannerRunsBeforeAQueuedDictation() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(directory) }
+        let context = Self.makeDictationContext(appSupportDirectory: directory)
+        let viewModel = context.dictationViewModel
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var events: [String] = []
+        context.textInsertionService.pasteboardProvider = { pasteboard }
+        context.textInsertionService.accessibilityGrantedOverride = true
+        context.textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+        context.textInsertionService.focusedTextElementOverride = { nil }
+        context.textInsertionService.selectedTextOverride = { nil }
+        context.textInsertionService.pasteSimulatorOverride = { events.append("paste") }
+        context.audioRecordingService.hasMicrophonePermissionOverride = true
+        context.audioRecordingService.inputAvailabilityOverride = { _ in true }
+        context.audioRecordingService.startRecordingOverride = { events.append("recording") }
+        context.historyService.addRecord(
+            rawText: "A dictation",
+            finalText: "A dictation",
+            appName: nil,
+            appBundleIdentifier: nil,
+            durationSeconds: 1,
+            language: "en",
+            engineUsed: "test"
+        )
+        viewModel.state = .processing
+        context.hotkeyService.onDictationStart?(DispatchTime.now().uptimeNanoseconds)
+        viewModel.state = .inserting
+        viewModel.showPaletteFeedback(message: "Banner", icon: "xmark", duration: 30, isError: false, category: nil)
+
+        viewModel.pasteLastTranscription()
+        for _ in 0..<200 where viewModel.actionFeedbackMessage == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertEqual(events, ["paste"])
+        XCTAssertNotNil(viewModel.actionFeedbackMessage)
+        XCTAssertNotEqual(viewModel.actionFeedbackMessage, "Banner")
+
+        // The queued dictation starts once the paste feedback is gone.
+        viewModel.dismissActionFeedback()
+        for _ in 0..<200 where events.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await viewModel.testingWaitForRecordingStart()
+        XCTAssertEqual(events, ["paste", "recording"])
+        XCTAssertEqual(viewModel.state, .recording)
+        viewModel.handleCancelHotkey()
+    }
+
     @MainActor
     private func fnHotkey() -> UnifiedHotkey {
         UnifiedHotkey(
@@ -22181,6 +22789,30 @@ final class TypeWhisperIntegrationTests: XCTestCase {
             context.dictationViewModel.handleCancelHotkey()
             await context.dictationViewModel.testingWaitForRecordingCleanup()
         }
+    }
+
+    /// The audio starts while the main thread draws the indicator, so a cancellation can come
+    /// before the task that finishes the start has run at all.
+    @MainActor
+    func testCancellationStopsTheAudioThatStartedBeforeTheMainThreadWasFree() async throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(directory) }
+        let context = Self.makeDictationContext(appSupportDirectory: directory)
+        let startEntered = DispatchSemaphore(value: 0)
+        context.dictationViewModel.cancellationBehavior = .instant
+        context.audioRecordingService.hasMicrophonePermissionOverride = true
+        context.audioRecordingService.inputAvailabilityOverride = { _ in true }
+        context.audioRecordingService.startRecordingOverride = { startEntered.signal() }
+        context.audioRecordingService.stopRecordingOverride = { _ in [] }
+
+        let session = context.dictationViewModel.apiStartRecording()
+        XCTAssertEqual(startEntered.wait(timeout: .now() + 5), .success)
+        context.dictationViewModel.handleCancelHotkey()
+        await context.dictationViewModel.testingWaitForRecordingCleanup()
+
+        XCTAssertFalse(context.audioRecordingService.isRecording)
+        XCTAssertEqual(context.dictationViewModel.state, .idle)
+        XCTAssertEqual(context.dictationViewModel.apiDictationSession(id: session)?.status, .failed)
     }
 
     @MainActor
@@ -27494,6 +28126,16 @@ extension TypeWhisperIntegrationTests {
         )
     }
 
+    @MainActor
+    func testAdHocMeetingStopWarningUsesTheChosenLength() async throws {
+        try await exerciseMeetingAutoStopWithoutNotifications(adHoc: true, browser: false, stopWarning: 5)
+    }
+
+    @MainActor
+    func testACallStoppedByHandStartsAgainOnlyAfterTheAppReleasedTheMicrophone() async throws {
+        try await exerciseMeetingAutoStopWithoutNotifications(adHoc: true, browser: true, stopsByHandMidCall: true)
+    }
+
     /// Without countdowns and indicator, a meeting still starts and stops at the
     /// same deadlines, with nothing on screen (#1079).
     @MainActor
@@ -27507,7 +28149,9 @@ extension TypeWhisperIntegrationTests {
         nativeBundleIdentifier: String = "us.zoom.xos",
         meetingTabURL: URL = URL(string: "https://meet.google.com/abc-defg-hij")!,
         storedProviderIDs: [String]? = nil,
-        showsIndicator: Bool = true
+        showsIndicator: Bool = true,
+        stopWarning: TimeInterval? = nil,
+        stopsByHandMidCall: Bool = false
     ) async throws {
         let directory = try TestSupport.makeTemporaryDirectory()
         let suite = "MeetingRuntime-\(UUID().uuidString)"
@@ -27525,6 +28169,9 @@ extension TypeWhisperIntegrationTests {
         }
         if !showsIndicator {
             defaults.set(false, forKey: UserDefaultsKeys.calendarMeetingShowsIndicator)
+        }
+        if stopWarning != nil {
+            defaults.set(7, forKey: UserDefaultsKeys.calendarMeetingAutoStopCountdownSeconds)
         }
         let context = Self.makeDictationContext(appSupportDirectory: directory)
         let recorderService = AudioRecorderService()
@@ -27571,13 +28218,19 @@ extension TypeWhisperIntegrationTests {
             premiumAccessProvider: { true }, nowProvider: { now }
         )
         defer { controller.shutdown() }
-        if deferForComparison { controller.initialize() }
+        if deferForComparison || stopsByHandMidCall { controller.initialize() }
         await controller.testingRefresh()
         XCTAssertEqual(controller.calendarAuthorization, adHoc ? .denied : .fullAccess)
         XCTAssertTrue(controller.isAutomationActive)
         XCTAssertTrue(controller.autoStopEnabled, "Permission refresh must not erase the saved preference")
         XCTAssertTrue(controller.canEnableAutoStop)
         XCTAssertTrue(defaults.bool(forKey: UserDefaultsKeys.calendarMeetingAutoStopEnabled))
+        XCTAssertEqual(controller.autoStopCountdown, 15, "A stored length outside the choices uses the default")
+        if let stopWarning {
+            controller.setAutoStopCountdown(stopWarning)
+            XCTAssertEqual(controller.autoStopCountdown, stopWarning)
+            XCTAssertEqual(defaults.double(forKey: UserDefaultsKeys.calendarMeetingAutoStopCountdownSeconds), stopWarning)
+        }
 
         let process = MeetingAudioProcess(audioObjectID: 1, processID: 123,
             bundleIdentifier: browser ? SupportedMeetingBrowser.chrome : nativeBundleIdentifier,
@@ -27613,6 +28266,43 @@ extension TypeWhisperIntegrationTests {
         XCTAssertEqual(recorder.isIndicatorHidden, !showsIndicator)
         XCTAssertEqual(recorder.indicatorState, showsIndicator ? .recording : .idle)
 
+        if stopsByHandMidCall {
+            now = now.addingTimeInterval(200)
+            recorder.stopRecording()
+            for _ in 0..<100 where recorder.state != .idle || controller.testingHasActiveRecording {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(recorder.state, .idle)
+            // The call goes on. While a second meeting tab is open, and while the tab lookup
+            // fails, the call cannot be told; that is not the microphone being released.
+            for tabs in [
+                [meetingTabURL, URL(string: "https://meet.google.com/xyz-abcd-efg")!], nil, [meetingTabURL]
+            ] as [[URL]?] {
+                await browserResolver.setMeetingTabs(tabs)
+                for _ in 0..<4 {
+                    now = now.addingTimeInterval(7)
+                    await controller.testingAdvanceTime()
+                    XCTAssertNil(countdown.presentation, "The call was already recorded")
+                }
+            }
+            // Hung up, then the next call in the same room six seconds later.
+            await controller.testingActivity(MeetingActivitySnapshot(capturedAt: now, availability: .available, processes: []))
+            now = now.addingTimeInterval(6)
+            await controller.testingActivity(MeetingActivitySnapshot(capturedAt: now, availability: .available, processes: [process]))
+            now = now.addingTimeInterval(20)
+            await controller.testingAdvanceTime()
+            XCTAssertEqual(countdown.presentation?.kind.isStart, true)
+            now = now.addingTimeInterval(5)
+            await controller.testingAdvanceTime()
+            XCTAssertEqual(recorder.state, .recording)
+            recorder.stopRecording()
+            for _ in 0..<100 where recorder.state != .idle {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(recorder.state, .idle)
+            return
+        }
+
         // Switching away from the meeting did not prevent the start; removing
         // its background tab is observed even though browser audio is unchanged.
         if browser {
@@ -27626,7 +28316,7 @@ extension TypeWhisperIntegrationTests {
         // call shows the stop warning at once instead of after 90 seconds (#1777).
         if !showsIndicator {
             XCTAssertNil(countdown.presentation)
-            XCTAssertEqual(notifications.autoStopAttempts, 0)
+            XCTAssertTrue(notifications.autoStopSeconds.isEmpty)
             // Shown again, the pending countdown returns with its deadline.
             controller.setShowsMeetingIndicator(true)
             XCTAssertEqual(countdown.presentation?.kind, .autoStop)
@@ -27643,7 +28333,8 @@ extension TypeWhisperIntegrationTests {
             return
         }
         XCTAssertEqual(countdown.presentation?.kind, .autoStop)
-        XCTAssertEqual(notifications.autoStopAttempts, 1)
+        XCTAssertEqual(countdown.presentation?.deadline, now.addingTimeInterval(stopWarning ?? 15))
+        XCTAssertEqual(notifications.autoStopSeconds, [Int(stopWarning ?? 15)])
         XCTAssertTrue(controller.autoStopEnabled)
         XCTAssertTrue(defaults.bool(forKey: UserDefaultsKeys.calendarMeetingAutoStopEnabled))
         countdown.continueRecording()
@@ -28026,24 +28717,23 @@ private actor MeetingRuntimeCameraCollector: MeetingCameraActivityCollecting {
 }
 
 private actor MeetingRuntimeBrowserResolver: BrowserURLResolving {
-    private let meetingURL: URL
-    private var hasMeeting = true
+    /// `nil` fails the lookup.
+    private var meetingTabs: [URL]?
     init(meetingURL: URL = URL(string: "https://meet.google.com/abc-defg-hij")!) {
-        self.meetingURL = meetingURL
+        meetingTabs = [meetingURL]
     }
-    func removeMeetingTab() { hasMeeting = false }
+    func setMeetingTabs(_ urls: [URL]?) { meetingTabs = urls }
+    func removeMeetingTab() { meetingTabs = [] }
     func activeURL(for bundleIdentifier: String) -> URL? { URL(string: "https://example.com/document") }
     func meetingTabURLs(for bundleIdentifier: String) -> [URL]? {
-        var urls = [URL(string: "https://example.com/document")!]
-        if hasMeeting { urls.append(meetingURL) }
-        return urls
+        meetingTabs.map { [URL(string: "https://example.com/document")!] + $0 }
     }
 }
 
 @MainActor
 private final class MeetingRuntimeNotifications: CalendarMeetingNotifying {
     let authorization: CalendarMeetingNotificationAuthorization
-    private(set) var autoStopAttempts = 0
+    private(set) var autoStopSeconds: [Int] = []
     private(set) var scheduledReminders: [CalendarMeetingUpcomingReminder] = []
     private(set) var detectedDigests: [String] = []
     private(set) var removedStartDigests: [String] = []
@@ -28071,8 +28761,8 @@ private final class MeetingRuntimeNotifications: CalendarMeetingNotifying {
     func allowReminderRestoration(occurrenceDigest: String) {
         restoredReminderDigests.append(occurrenceDigest)
     }
-    func publishAutoStopWarning(occurrenceDigest: String, now: Date) async -> Bool {
-        autoStopAttempts += 1
+    func publishAutoStopWarning(occurrenceDigest: String, stopsInSeconds: Int, now: Date) async -> Bool {
+        autoStopSeconds.append(stopsInSeconds)
         return false
     }
     func removeAutoStopWarning(occurrenceDigest: String) {}

@@ -363,6 +363,56 @@ final class HistoryServiceTests: XCTestCase {
     }
 
     @MainActor
+    func testEnumerateHistoryKeepsTheOrderAndReleasesEveryBatch() throws {
+        let fixture = try makeRecordNavigationFixture(recordCount: 5)
+        defer { TestSupport.remove(fixture.directory) }
+        let container = try XCTUnwrap(fixture.records.first?.modelContext?.container)
+        let descriptor = FetchDescriptor<TranscriptionRecord>(
+            predicate: #Predicate { $0.finalText != "Transcript 1" },
+            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+        )
+        var texts: [String] = []
+        weak var firstRecord: TranscriptionRecord?
+        var firstRecordIsLoaded: [Bool] = []
+
+        try container.enumerateHistory(descriptor, batchSize: 2) { record in
+            if texts.isEmpty { firstRecord = record }
+            texts.append(record.finalText)
+            firstRecordIsLoaded.append(firstRecord != nil)
+        }
+
+        XCTAssertEqual(texts, ["Transcript 4", "Transcript 3", "Transcript 2", "Transcript 0"])
+        XCTAssertEqual(firstRecordIsLoaded, [true, true, false, false])
+    }
+
+    @MainActor
+    func testRecordsWithIDsReturnsTheRecordsThatExistInTheOrderAskedFor() throws {
+        let directory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(directory) }
+        let service = HistoryService(appSupportDirectory: directory)
+        let ids = (0..<3).map { _ in UUID() }
+        for (index, id) in ids.enumerated() {
+            XCTAssertTrue(service.addRecord(
+                id: id,
+                rawText: "Transcript \(index)",
+                finalText: "Transcript \(index)",
+                appName: "Notes",
+                appBundleIdentifier: "com.apple.Notes",
+                durationSeconds: 1,
+                language: "en",
+                engineUsed: "test"
+            ))
+        }
+
+        let found = service.records(withIDs: [ids[0], ids[2], UUID()])
+
+        XCTAssertEqual(found.map(\.id), [ids[0], ids[2]])
+        XCTAssertEqual(found.last?.finalText, "Transcript 2")
+        XCTAssertEqual(service.records(withIDs: [ids[1]]).map(\.id), [ids[1]])
+        XCTAssertTrue(service.records(withIDs: []).isEmpty)
+    }
+
+    @MainActor
     func testAudioWrittenInBackgroundIsStoredWithRecordOrRemovedWithRejectedRecord() async throws {
         let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(appSupportDirectory) }

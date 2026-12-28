@@ -333,7 +333,7 @@ final class DictionaryService: ObservableObject {
         entry.caseSensitive = caseSensitive
         entry.isRegex = entry.type == .correction && (isRegex ?? entry.isRegex)
         entry.ctcMinSimilarity = Self.normalizedCtcMinSimilarity(entry.type == .term ? ctcMinSimilarity : nil)
-        entry.updatedAt = Date()
+        entry.updatedAt = UserDataSyncDate.ofEntryChange(after: entry.effectiveUpdatedAt)
         // A name from Contacts that the user changed is theirs: removing imported
         // names or a later contacts update leaves it alone.
         if entry.source == .contacts,
@@ -383,7 +383,7 @@ final class DictionaryService: ObservableObject {
         guard let context = modelContext else { return }
 
         entry.isEnabled.toggle()
-        entry.updatedAt = Date()
+        entry.updatedAt = UserDataSyncDate.ofEntryChange(after: entry.effectiveUpdatedAt)
 
         do {
             try context.save()
@@ -400,7 +400,7 @@ final class DictionaryService: ObservableObject {
         let previousEnabled = entry.isEnabled
         let previousUpdatedAt = entry.updatedAt
         entry.isEnabled = enabled
-        entry.updatedAt = Date()
+        entry.updatedAt = UserDataSyncDate.ofEntryChange(after: entry.effectiveUpdatedAt)
 
         do {
             try context.save()
@@ -620,7 +620,7 @@ final class DictionaryService: ObservableObject {
                 entry.source = .manual
             }
             entry.ctcMinSimilarity = normalized
-            entry.updatedAt = now
+            entry.updatedAt = UserDataSyncDate.ofEntryChange(after: entry.effectiveUpdatedAt, now: now)
         }
 
         do {
@@ -683,7 +683,7 @@ final class DictionaryService: ObservableObject {
             if let desiredTerm = normalizedByKey[key] {
                 entry.original = desiredTerm
                 entry.isEnabled = true
-                entry.updatedAt = Date()
+                entry.updatedAt = UserDataSyncDate.ofEntryChange(after: entry.effectiveUpdatedAt)
             } else if replaceExisting {
                 context.delete(entry)
             }
@@ -733,7 +733,7 @@ final class DictionaryService: ObservableObject {
                 entry.original = desiredTerm.text
                 entry.isEnabled = true
                 entry.ctcMinSimilarity = desiredTerm.ctcMinSimilarity
-                entry.updatedAt = Date()
+                entry.updatedAt = UserDataSyncDate.ofEntryChange(after: entry.effectiveUpdatedAt)
             } else if replaceExisting {
                 context.delete(entry)
             }
@@ -1945,7 +1945,7 @@ final class DictionaryService: ObservableObject {
             entry.isRegex = isRegex
             entry.isEnabled = true
             entry.source = .manual
-            entry.updatedAt = Date()
+            entry.updatedAt = UserDataSyncDate.ofEntryChange(after: entry.effectiveUpdatedAt)
         } else {
             let now = Date()
             let entry = DictionaryEntry(
@@ -2072,6 +2072,7 @@ final class DictionaryService: ObservableObject {
                  .upsertHistoryAudio,
                  .upsertHistoryTranscript,
                  .upsertHistorySpeakers,
+                 .raiseHistoryDates,
                  .deleteHistory:
                 continue
             }
@@ -2100,28 +2101,13 @@ final class DictionaryService: ObservableObject {
         let targetID = UserDataSyncIdentity.dictionaryItemID(entryType: synced.entryType, original: synced.original, isRegex: synced.isRegex)
         let replacement = targetType == .correction ? (synced.replacement ?? "") : nil
 
-        var existingEntry = index.first(withID: targetID, where: { $0.type == targetType })
-        if existingEntry == nil, targetType == .correction, !synced.isRegexFieldPresent {
-            // A correction from a device that sends no regex field may update a local regex
-            // correction with the same pattern; its ID holds the exact pattern bytes.
-            let regexCorrectionID = UserDataSyncIdentity.dictionaryItemID(
-                entryType: UserDataSyncDictionaryEntryType.correction, original: synced.original, isRegex: true
-            )
-            existingEntry = index.first(withID: regexCorrectionID, where: {
-                $0.isRegex && $0.original.utf8.elementsEqual(synced.original.utf8)
-            })
-        }
-        if let entry = existingEntry {
+        if let entry = index.first(withID: targetID, where: { $0.type == targetType }) {
             let previousID = Self.syncItemID(entry)
             defer { index.reindex(entry, previousID: previousID) }
             entry.original = synced.original
             entry.replacement = replacement
             entry.caseSensitive = synced.caseSensitive
-            if targetType != .correction {
-                entry.isRegex = false
-            } else if synced.isRegexFieldPresent {
-                entry.isRegex = synced.isRegex
-            }
+            entry.isRegex = targetType == .correction && synced.isRegex
             entry.isEnabled = synced.isEnabled
             entry.source = synced.source ?? .manual
             if targetType == .correction {

@@ -334,6 +334,14 @@ final class StreamingHandlerTests: XCTestCase {
         private(set) var liveSessionCreateCount = 0
         /// Holds the next session creation until released, then fails it.
         var failingCreationGate: SessionCreationGate?
+        private var dictationContextAllowed = false
+        /// Whether the host let each created session read the text field.
+        private(set) var dictationContextAllowedDuringCreation: [Bool] = []
+
+        @objc(setLiveTranscriptionDictationContextAllowed:)
+        func setLiveTranscriptionDictationContextAllowed(_ allowed: NSNumber?) {
+            dictationContextAllowed = allowed?.boolValue ?? false
+        }
 
         override init() {
             liveTranscriptionProgressMode = .rollingWindow
@@ -372,6 +380,7 @@ final class StreamingHandlerTests: XCTestCase {
             onProgress: @Sendable @escaping (String) -> Bool
         ) async throws -> any LiveTranscriptionSession {
             liveSessionCreateCount += 1
+            dictationContextAllowedDuringCreation.append(dictationContextAllowed)
             if let gate = failingCreationGate {
                 failingCreationGate = nil
                 await gate.wait()
@@ -584,6 +593,54 @@ final class StreamingHandlerTests: XCTestCase {
     override func tearDown() {
         PluginManager.shared = nil
         super.tearDown()
+    }
+
+    func testRecordingReplayNeverLetsTheEngineReadTheTextField() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(appSupportDirectory) }
+
+        let plugin = MockLivePlugin()
+        PluginManager.shared = PluginManager(appSupportDirectory: appSupportDirectory)
+        PluginManager.shared.loadedPlugins = [
+            LoadedPlugin(
+                manifest: PluginManifest(
+                    id: "com.typewhisper.mock.live",
+                    name: "Mock Live",
+                    version: "1.0.0",
+                    principalClass: "MockLivePlugin",
+                    requiresAPIKey: false
+                ),
+                instance: plugin,
+                bundle: Bundle.main,
+                sourceURL: appSupportDirectory,
+                isEnabled: true
+            )
+        ]
+        let modelManager = ModelManagerService()
+        modelManager.selectProvider(plugin.providerId)
+        let handler = StreamingHandler(
+            modelManager: modelManager,
+            bufferProvider: { [] },
+            recentBufferProvider: { _ in [] },
+            bufferDeltaProvider: { offset in ([], offset) },
+            bufferedDurationProvider: { 0 },
+            requestsSpeakerLabels: false,
+            allowsDictationContext: true
+        )
+
+        // The replay opens its session after the stop, when focus may be on another field.
+        _ = await handler.transcribeRecordingThroughLiveSession(
+            [Float](repeating: 0.1, count: 16_000),
+            streamPrompt: "",
+            dictionaryTermHints: [],
+            engineOverrideId: plugin.providerId,
+            languageSelection: .exact("en"),
+            task: .transcribe,
+            cloudModelOverride: nil,
+            normalizeNumbers: nil
+        )
+
+        XCTAssertEqual(plugin.dictationContextAllowedDuringCreation, [false])
     }
 
     func testMeteredBatchPluginStillUsesIntermediatePreviewCalls() async throws {
@@ -1215,12 +1272,13 @@ final class StreamingHandlerTests: XCTestCase {
         chunks: [[Float]],
         texts: [String] = ["Early words stay in the transcript"],
         finalText: String,
-        normalizeNumbers: Bool? = nil
-    ) async throws -> (outcome: StreamingHandler.FinishOutcome, cancelCallCount: Int) {
+        normalizeNumbers: Bool? = nil,
+        progressMode: LiveTranscriptionProgressMode = .rollingWindow
+    ) async throws -> (outcome: StreamingHandler.FinishOutcome, cancelCallCount: Int, previews: [String]) {
         let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(appSupportDirectory) }
 
-        let plugin = MockLivePlugin(progressMode: .rollingWindow)
+        let plugin = MockLivePlugin(progressMode: progressMode)
         await plugin.session.setProgressUpdatesThenStop(texts)
         await plugin.session.setFinalResult(PluginTranscriptionResult(text: finalText, detectedLanguage: "en"))
         PluginManager.shared = PluginManager(appSupportDirectory: appSupportDirectory)
@@ -1261,6 +1319,8 @@ final class StreamingHandlerTests: XCTestCase {
             },
             bufferedDurationProvider: { Double(chunks.joined().count) / 16_000 }
         )
+        let previews = OSAllocatedUnfairLock(initialState: [String]())
+        handler.onPartialTextUpdate = { text in previews.withLock { $0.append(text) } }
 
         handler.start(
             streamPrompt: "Live Terms",
@@ -1283,7 +1343,7 @@ final class StreamingHandlerTests: XCTestCase {
         XCTAssertEqual(recordedChunks, chunks.map(\.count))
         let outcome = await handler.finish()
         let cancellation = await plugin.session.cancellationSnapshot()
-        return (outcome, cancellation.callCount)
+        return (outcome, cancellation.callCount, previews.withLock { $0 })
     }
 
     func testFinishFailsWhenLiveSessionStopsReturningTextDuringSpeech() async throws {
@@ -1407,6 +1467,122 @@ final class StreamingHandlerTests: XCTestCase {
         guard case .failed = run.outcome else {
             return XCTFail("Expected a failed live session, got \(run.outcome)")
         }
+    }
+
+    func testFinishKeepsLiveResultWhenSpokenEditShortenedSnapshot() async throws {
+        let speech = Array(repeating: Float(0.2), count: 32_000)
+        // After the edit, six seconds of speech keep adding text that stays shorter than
+        // the deleted sentences.
+        let run = try await finishLiveSessionThatStopsReturningText(
+            chunks: [speech, speech, speech, speech, speech],
+            texts: [
+                "This long first sentence and everything after it gets deleted by a spoken command",
+                "This long first",
+                "This long first plan",
+                "This long first plan starts",
+                "This long first plan starts today",
+            ],
+            finalText: "This long first plan starts today",
+            progressMode: .completeSnapshot
+        )
+
+        XCTAssertEqual(run.outcome.result?.text, "This long first plan starts today")
+    }
+
+    func testFinishFailsWhenSnapshotSessionStopsReturningTextAfterSpokenEdit() async throws {
+        let speech = Array(repeating: Float(0.2), count: 32_000)
+        let run = try await finishLiveSessionThatStopsReturningText(
+            chunks: [speech, speech, speech, speech, speech],
+            texts: [
+                "This long first sentence and everything after it gets deleted by a spoken command",
+                "This long first",
+            ],
+            finalText: "This long first",
+            progressMode: .completeSnapshot
+        )
+
+        guard case .failed = run.outcome else {
+            return XCTFail("Expected a failed live session, got \(run.outcome)")
+        }
+    }
+
+    func testFinishFailsWhenSnapshotsOnlyGoBackToEarlierTexts() async throws {
+        let speech = Array(repeating: Float(0.2), count: 32_000)
+        let words = "one hundred twenty three people"
+        let digits = "123 people"
+        let full = "alpha beta gamma delta epsilon zeta eta theta"
+        let half = "alpha beta gamma delta"
+        for texts in [
+            [words, digits, words, digits, words],
+            [full, half, "alpha", full],
+            [full, half, "alpha", half],
+            [full, "alpha", half],
+        ] {
+            // The last chunk brings no text.
+            let run = try await finishLiveSessionThatStopsReturningText(
+                chunks: Array(repeating: speech, count: texts.count + 1),
+                texts: texts,
+                finalText: try XCTUnwrap(texts.last),
+                progressMode: .completeSnapshot
+            )
+
+            guard case .failed = run.outcome else {
+                XCTFail("Expected a failed live session for \(texts), got \(run.outcome)")
+                continue
+            }
+        }
+    }
+
+    func testEmptySnapshotClearsPreview() async throws {
+        let speech = Array(repeating: Float(0.2), count: 16_000)
+        let texts = ["This sentence gets deleted by a spoken command", "", "OK."]
+        let snapshotRun = try await finishLiveSessionThatStopsReturningText(
+            chunks: [speech, speech, speech],
+            texts: texts,
+            finalText: "OK.",
+            progressMode: .completeSnapshot
+        )
+        XCTAssertEqual(snapshotRun.previews, texts)
+
+        // The deleted sentence is gone before the stop, so it cannot replace the short text.
+        let clearedRun = try await finishLiveSessionThatStopsReturningText(
+            chunks: [speech, speech],
+            texts: Array(texts.prefix(2)),
+            finalText: "OK.",
+            progressMode: .completeSnapshot
+        )
+        XCTAssertEqual(clearedRun.outcome.result?.text, "OK.")
+
+        let rollingRun = try await finishLiveSessionThatStopsReturningText(
+            chunks: [speech, speech],
+            texts: Array(texts.prefix(2)),
+            finalText: texts[0]
+        )
+        XCTAssertEqual(rollingRun.previews, [texts[0]])
+    }
+
+    func testFinishFailsWhenShortFinalReplacesLongSnapshot() async throws {
+        let speech = Array(repeating: Float(0.2), count: 16_000)
+        let preview = "This sentence gets replaced after the stop"
+        // "Seventeen" is long enough to be kept, but the final result says "17".
+        let snapshotRun = try await finishLiveSessionThatStopsReturningText(
+            chunks: [speech],
+            texts: [preview],
+            finalText: "Seventeen",
+            normalizeNumbers: true,
+            progressMode: .completeSnapshot
+        )
+        guard case .failed = snapshotRun.outcome else {
+            return XCTFail("Expected a failed live session, got \(snapshotRun.outcome)")
+        }
+
+        let rollingRun = try await finishLiveSessionThatStopsReturningText(
+            chunks: [speech],
+            texts: [preview],
+            finalText: "Seventeen",
+            normalizeNumbers: true
+        )
+        XCTAssertEqual(rollingRun.outcome.result?.text, preview)
     }
 
     func testFinishKeepsLiveResultWhenOnlyQuietAudioFollowsLastText() async throws {

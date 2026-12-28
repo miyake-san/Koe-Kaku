@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import AppKit
 import TypeWhisperPluginSDK
@@ -29,8 +30,67 @@ private struct SettingsDestinationSection: Identifiable {
     let destinations: [SettingsDestination]
 }
 
+/// Decides when the views of a closed window go away.
+@MainActor
+final class ClosedWindowContent: ObservableObject {
+    @Published private(set) var isShown = true
+
+    private let delay: Duration
+    private var release: Task<Void, Never>?
+
+    /// The delay keeps the page as it was when the window is opened again right away.
+    init(delay: Duration = .seconds(30)) {
+        self.delay = delay
+    }
+
+    func windowOpened() {
+        release?.cancel()
+        release = nil
+        if !isShown { isShown = true }
+    }
+
+    /// `mustStay` is asked after the delay and keeps input that would be lost.
+    func windowClosed(unless mustStay: @escaping @MainActor () -> Bool) {
+        release?.cancel()
+        release = Task { [weak self, delay] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, !mustStay() else { return }
+            self?.isShown = false
+        }
+    }
+}
+
+/// The content of the Settings window.
+///
+/// SwiftUI keeps the views of a closed window for as long as the app runs, and they go on following
+/// every change. A closed Dictation page more than doubled the CPU time of each dictation. So the
+/// views go away once the window has been closed for a while, and only the selected page is kept.
+struct SettingsWindowContent: View {
+    @State private var selectedTab = SettingsView.initialTab
+    @StateObject private var content = ClosedWindowContent()
+
+    var body: some View {
+        Group {
+            if content.isShown {
+                SettingsView(selectedTab: $selectedTab)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(minWidth: 950, idealWidth: 1050, minHeight: 550, idealHeight: 600)
+        // SwiftUI calls these when the window opens and closes, not when it is minimized or hidden.
+        .onAppear { content.windowOpened() }
+        .onDisappear { content.windowClosed(unless: { isEditingWorkflow }) }
+    }
+
+    /// The workflow editor holds changes that are not saved yet.
+    private var isEditingWorkflow: Bool {
+        selectedTab == .workflows && WorkflowsNavigationCoordinator.shared?.route != nil
+    }
+}
+
 struct SettingsView: View {
-    @State private var selectedTab: SettingsTab
+    @Binding var selectedTab: SettingsTab
     @ObservedObject private var fileTranscription = FileTranscriptionViewModel.shared
     @ObservedObject private var dictationRecovery = DictationRecoveryViewModel.shared
     @ObservedObject private var registryService = PluginRegistryService.shared
@@ -38,11 +98,7 @@ struct SettingsView: View {
     @ObservedObject private var settingsNavigation = SettingsNavigationCoordinator.shared
     @ObservedObject private var pluginManager = PluginManager.shared
 
-    init() {
-        _selectedTab = State(initialValue: Self.initialScreenshotTab)
-    }
-
-    private static var initialScreenshotTab: SettingsTab {
+    static var initialTab: SettingsTab {
         guard AppConstants.isScreenshotAutomation else { return .home }
 
         switch AppConstants.screenshotState {
@@ -197,8 +253,8 @@ struct SettingsView: View {
                 )
             }
         }
-        .frame(minWidth: 950, idealWidth: 1050, minHeight: 550, idealHeight: 600)
         .onAppear {
+            leavePageOfRemovedPlugin()
             navigateToFileTranscriptionIfNeeded()
             syncIndicatorPreview()
             selectScreenshotPluginPageIfNeeded()
@@ -221,6 +277,7 @@ struct SettingsView: View {
             }
         }
         .onReceive(settingsNavigation.$request.compactMap { $0 }) { request in
+            guard settingsNavigation.claim(request) else { return }
             switch request.tab {
             case .profiles, .prompts, .workflows:
                 selectedTab = .workflows
@@ -229,12 +286,17 @@ struct SettingsView: View {
                 selectedTab = Self.availableTab(request.tab)
             }
         }
-        .onChange(of: pluginManager.loadedPlugins.map(\.id)) { _, pluginIds in
-            // An uninstalled plugin takes its sidebar entry with it.
-            if case .installedPlugin(let pluginId) = selectedTab, !pluginIds.contains(pluginId) {
-                selectedTab = .integrations
-            }
+        .onChange(of: pluginManager.loadedPlugins.map(\.id)) { _, _ in
+            leavePageOfRemovedPlugin()
             selectScreenshotPluginPageIfNeeded()
+        }
+    }
+
+    /// An uninstalled plugin takes its sidebar entry with it.
+    private func leavePageOfRemovedPlugin() {
+        if case .installedPlugin(let pluginId) = selectedTab,
+           !pluginManager.loadedPlugins.contains(where: { $0.id == pluginId }) {
+            selectedTab = .integrations
         }
     }
 
@@ -947,8 +1009,49 @@ private struct SettingsSidebarBadge: View {
     }
 }
 
+/// Tells a view about changes of the few values it shows of an object that changes often.
+///
+/// `DictationViewModel` reports about 50 changes during a dictation, and the Dictation page shows
+/// none of them. Every redraw of that page costs CPU time, and SwiftUI keeps some memory for it
+/// until the page goes away.
+@MainActor
+final class ShownValueChanges<Object: ObservableObject>: ObservableObject {
+    private var subscription: AnyCancellable?
+
+    init(of object: Object, _ values: @escaping @MainActor (Object) -> [AnyHashable]) {
+        var shown = values(object)
+        // The object reports a change before it has the new value.
+        subscription = object.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak object] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let object else { return }
+                    let current = values(object)
+                    guard current != shown else { return }
+                    shown = current
+                    self.objectWillChange.send()
+                }
+            }
+    }
+}
+
 struct RecordingSettingsView: View {
-    @ObservedObject private var dictation = DictationViewModel.shared
+    private let dictation = DictationViewModel.shared
+    /// Everything this page shows of the dictation view model. A new control needs its value here.
+    @StateObject private var dictationChanges = ShownValueChanges(of: DictationViewModel.shared) { dictation in
+        var values: [AnyHashable] = [
+            dictation.microphoneGainMode, dictation.microphoneManualGainDB,
+            dictation.toggleSilenceStopEnabled, dictation.toggleSilenceStopDuration,
+            dictation.soundFeedbackEnabled, dictation.soundFeedbackVolume,
+            dictation.preserveClipboard, dictation.mediaPauseEnabled,
+            dictation.audioDuckingEnabled, dictation.audioDuckingLevel,
+            dictation.needsMicPermission, dictation.needsAccessibilityPermission
+        ]
+#if APPSTORE
+        values.append(dictation.needsInputMonitoringPermission)
+#endif
+        return values
+    }
     @ObservedObject private var settings = SettingsViewModel.shared
     @ObservedObject private var audioDevice = ServiceContainer.shared.audioDeviceService
     @ObservedObject private var pluginManager = PluginManager.shared
@@ -961,10 +1064,16 @@ struct RecordingSettingsView: View {
     @AppStorage(UserDefaultsKeys.greetingCommaRemovalEnabled) private var greetingCommaRemovalEnabled = true
     @AppStorage(UserDefaultsKeys.greetingLineBreaksEnabled)
     private var greetingLineBreaksEnabled = GreetingLineBreaker.isEnabledByDefault
+    @AppStorage(UserDefaultsKeys.automaticParagraphsEnabled)
+    private var automaticParagraphsEnabled = ParagraphBreaker.isEnabledByDefault
     @AppStorage(UserDefaultsKeys.transcriptionNumberNormalizationMinimumValue)
     private var numberNormalizationMinimumValue = TranscriptionNormalizationService.defaultNumberNormalizationMinimumValue
     private let soundService = ServiceContainer.shared.soundService
     private let audioRecordingService = ServiceContainer.shared.audioRecordingService
+
+    private var dictationBindings: ObservedObject<DictationViewModel>.Wrapper {
+        ObservedObject(wrappedValue: dictation).projectedValue
+    }
 
     private var needsPermissions: Bool {
 #if APPSTORE
@@ -1358,7 +1467,7 @@ struct RecordingSettingsView: View {
                         .font(.caption)
                 }
 
-                Picker(selection: $dictation.microphoneGainMode) {
+                Picker(selection: dictationBindings.microphoneGainMode) {
                     ForEach(MicrophoneGainMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -1383,7 +1492,7 @@ struct RecordingSettingsView: View {
                     LabeledContent(localizedAppText("Boost", de: "Verstärkung", es: "Aumento", ru: "Усиление")) {
                         HStack(spacing: 8) {
                             Slider(
-                                value: $dictation.microphoneManualGainDB,
+                                value: dictationBindings.microphoneManualGainDB,
                                 in: MicrophoneGainSetting.manualGainRangeDB,
                                 step: 1
                             )
@@ -1462,11 +1571,11 @@ struct RecordingSettingsView: View {
                 Section(String(localized: "Toggle Mode")) {
                 Toggle(
                     String(localized: "Stop recording after silence"),
-                    isOn: $dictation.toggleSilenceStopEnabled
+                    isOn: dictationBindings.toggleSilenceStopEnabled
                 )
 
                 if dictation.toggleSilenceStopEnabled {
-                    SilenceDurationField(duration: $dictation.toggleSilenceStopDuration)
+                    SilenceDurationField(duration: dictationBindings.toggleSilenceStopDuration)
                 }
 
                 Text(String(localized: "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes and inserts it as usual. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."))
@@ -1475,7 +1584,7 @@ struct RecordingSettingsView: View {
             }
 
                 Section(String(localized: "Sound")) {
-                Toggle(String(localized: "Play sound feedback"), isOn: $dictation.soundFeedbackEnabled)
+                Toggle(String(localized: "Play sound feedback"), isOn: dictationBindings.soundFeedbackEnabled)
 
                 if dictation.soundFeedbackEnabled {
                     LabeledContent(String(localized: "Volume", comment: "Label of the sound cue volume slider in Settings › Sound.")) {
@@ -1483,7 +1592,7 @@ struct RecordingSettingsView: View {
                             Image(systemName: "speaker.fill")
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
-                            Slider(value: $dictation.soundFeedbackVolume, in: 0...1) { isEditing in
+                            Slider(value: dictationBindings.soundFeedbackVolume, in: 0...1) { isEditing in
                                 // Letting go plays a cue at the new volume.
                                 if !isEditing {
                                     soundService.play(.recordingStarted, enabled: true)
@@ -1512,15 +1621,18 @@ struct RecordingSettingsView: View {
 
             }
 
-                Section(String(localized: "Clipboard")) {
-                Toggle(String(localized: "Preserve clipboard content"), isOn: $dictation.preserveClipboard)
+                // A clipboard-only App Store build leaves every dictation on the clipboard.
+                if TextInsertionService.canEnableAutomaticPaste {
+                    Section(String(localized: "Clipboard")) {
+                        Toggle(String(localized: "Preserve clipboard content"), isOn: dictationBindings.preserveClipboard)
 
-                Text(String(localized: "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+                        Text(String(localized: "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
-                TerminalAppsSettingsSection()
+                    TerminalAppsSettingsSection()
+                }
 
                 Section(String(localized: "Output Formatting")) {
                 Toggle(String(localized: "App-aware formatting"), isOn: Binding(
@@ -1565,17 +1677,23 @@ struct RecordingSettingsView: View {
                 Text(String(localized: "Lays out a dictated message like an email: “Hi Anna,” gets its own line with a blank line after it, and “Best regards, Paul” ends the message on two lines. Works in English, German, Spanish, French and Italian. Chats, terminals and code editors keep the text as dictated."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Toggle(String(localized: "Split long dictations into paragraphs"), isOn: $automaticParagraphsEnabled)
+
+                Text(String(localized: "Starts a new paragraph at English and German phrases that open a topic, such as “As for the costs”, and otherwise after 60 to 90 words. Text stays as it is in chats, terminals and code editors, in workflows that use a language model, and when the engine sets line breaks itself."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
                 Section(String(localized: "Audio Ducking")) {
-                Toggle(String(localized: "Reduce system volume during recording"), isOn: $dictation.audioDuckingEnabled)
+                Toggle(String(localized: "Reduce system volume during recording"), isOn: dictationBindings.audioDuckingEnabled)
 
                 if dictation.audioDuckingEnabled {
                     HStack {
                         Image(systemName: "speaker.slash")
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
-                        Slider(value: $dictation.audioDuckingLevel, in: 0...0.5, step: 0.05)
+                        Slider(value: dictationBindings.audioDuckingLevel, in: 0...0.5, step: 0.05)
                             .accessibilityLabel(localizedAppText(
                                 "Volume during recording",
                                 de: "Lautstärke während der Aufnahme",
@@ -1597,7 +1715,7 @@ struct RecordingSettingsView: View {
             }
 
                 Section(String(localized: "Media Pause")) {
-                Toggle(String(localized: "Pause media playback during recording"), isOn: $dictation.mediaPauseEnabled)
+                Toggle(String(localized: "Pause media playback during recording"), isOn: dictationBindings.mediaPauseEnabled)
 
                 Text(String(localized: "Automatically pauses music and videos while recording and resumes when done. Uses macOS system media controls - may not work with all apps."))
                     .font(.caption)

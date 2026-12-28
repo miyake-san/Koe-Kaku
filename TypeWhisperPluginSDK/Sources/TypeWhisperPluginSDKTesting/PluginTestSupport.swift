@@ -65,6 +65,10 @@ public final class PluginTestHostServices: HostServices, HostModelLifecyclePolic
     public var unloadsModelsImmediatelyAfterUse: Bool
     /// Set to a reason to simulate an organization that does not allow model downloads.
     public var modelDownloadRefusal: String?
+    /// Set to simulate a Keychain that takes no changes.
+    public var storeSecretError: Error?
+    /// Runs before a change reaches the Keychain, to simulate one that takes its time.
+    public var willStoreSecret: (@Sendable () -> Void)?
 
     public init(
         defaults: [String: Any] = [:],
@@ -113,6 +117,8 @@ public final class PluginTestHostServices: HostServices, HostModelLifecyclePolic
     }
 
     public func storeSecret(key: String, value: String) throws {
+        willStoreSecret?()
+        if let storeSecretError { throw storeSecretError }
         lock.withLock {
             state.secrets[key] = value
         }
