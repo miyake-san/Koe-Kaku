@@ -766,6 +766,104 @@ final class PromptPaletteHandlerTests: XCTestCase {
         XCTAssertNil(insertedText)
     }
 
+    func testTemplateWorkflowFromHotkeyRoutesTheTemplateResultToTheFolderExportAction() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(appSupportDirectory) }
+        let previousPluginManager = PluginManager.shared
+        let exportAction = FolderExportActionPluginStub()
+        PluginManager.shared = PluginManager(appSupportDirectory: appSupportDirectory)
+        PluginManager.shared.loadedPlugins = [
+            LoadedPlugin(
+                manifest: PluginManifest(
+                    id: FolderExportActionPluginStub.pluginId,
+                    name: FolderExportActionPluginStub.pluginName,
+                    version: "1.0.0",
+                    principalClass: "FolderExportActionPluginStub",
+                    requiresAPIKey: false
+                ),
+                instance: exportAction,
+                bundle: Bundle.main,
+                sourceURL: appSupportDirectory,
+                isEnabled: true
+            )
+        ]
+        defer { PluginManager.shared = previousPluginManager }
+
+        let textInsertionService = TextInsertionService()
+        textInsertionService.accessibilityGrantedOverride = true
+        textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+        let selectedElement = AXUIElementCreateSystemWide()
+        textInsertionService.textSelectionOverride = {
+            TextInsertionService.TextSelection(text: "Dictated idea about notes", element: selectedElement)
+        }
+        var insertedText: String?
+        textInsertionService.insertTextAtOverride = { _, text in
+            insertedText = text
+            return true
+        }
+
+        // The same shape the Workflow editor saves for the OKF starter card plus an export target.
+        var draft = WorkflowDraft(template: .custom)
+        draft.applyWritingTemplate(.okfAtomicNote)
+        draft.targetActionPluginId = KoeKakuFolderExport.markdownActionId
+        let workflow = Workflow(
+            name: draft.resolvedName,
+            template: draft.template,
+            trigger: .hotkeys([
+                UnifiedHotkey(keyCode: 17, modifierFlags: 0, isFn: false)
+            ], behavior: .processSelectedText),
+            behavior: draft.resolvedBehavior(),
+            output: draft.resolvedOutput()
+        )
+
+        let templateNote = "---\ntype: Concept\ntitle: \"Notes\"\n---\n\n# Notes\n\nOne idea per note.\n"
+        var promptSentToModel: String?
+        let handler = PromptPaletteHandler(
+            textInsertionService: textInsertionService,
+            workflowService: WorkflowService(appSupportDirectory: appSupportDirectory),
+            historyService: HistoryService(appSupportDirectory: appSupportDirectory),
+            recentTranscriptionStore: RecentTranscriptionStore(),
+            promptProcessingService: PromptProcessingService(),
+            workflowTextProcessingService: WorkflowTextProcessingService(
+                promptProcessor: { prompt, _, _, _, _ in
+                    promptSentToModel = prompt
+                    return templateNote
+                },
+                appleTranslator: nil
+            ),
+            soundService: SoundService(),
+            accessibilityAnnouncementService: AccessibilityAnnouncementService(),
+            promptPaletteController: PromptPaletteControllerSpy()
+        )
+
+        var routedInput: String?
+        var routedPluginId: String?
+        handler.executeActionPlugin = { plugin, pluginId, text, _, _, _ in
+            routedInput = text
+            routedPluginId = pluginId
+            XCTAssertTrue(plugin === exportAction)
+        }
+
+        let workflowFinished = expectWorkflowProcessingToFinish(handler)
+        handler.processWorkflowDirectly(
+            workflow: workflow,
+            currentState: .idle,
+            soundFeedbackEnabled: false
+        )
+        await fulfillment(of: [workflowFinished], timeout: asyncWorkTimeout)
+
+        // The template's output, not the raw selection, reaches the export action, and nothing
+        // is typed into the app.
+        XCTAssertEqual(routedPluginId, KoeKakuFolderExport.markdownActionId)
+        XCTAssertEqual(routedInput, templateNote)
+        XCTAssertNil(insertedText)
+
+        // The model was given the template's prompt and told to return only the note.
+        let prompt = try XCTUnwrap(promptSentToModel)
+        XCTAssertTrue(prompt.contains(KoeKakuWritingTemplate.okfAtomicNote.instruction.trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertTrue(prompt.contains("Return only the transformed text result without commentary."))
+    }
+
     func testDirectWorkflowHotkeyAsksBeforeProcessingClipboardText() async throws {
         let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(appSupportDirectory) }
@@ -1415,6 +1513,28 @@ private final class PromptPaletteActionPluginSpy: NSObject, ActionPlugin, @unche
 
     func execute(input: String, context: ActionContext) async throws -> ActionResult {
         ActionResult(success: true, message: "Done")
+    }
+}
+
+/// Stands in for the Folder Export plugin's "Save to Folder" action, which lives in a separate bundle.
+private final class FolderExportActionPluginStub: NSObject, ActionPlugin, @unchecked Sendable {
+    static let pluginId = "com.koekaku.folder-export"
+    static let pluginName = "Folder Export"
+
+    let actionName = "Save to Folder"
+    let actionId = KoeKakuFolderExport.markdownActionId
+    let actionIcon = "folder"
+
+    required override init() {
+        super.init()
+    }
+
+    func activate(host: HostServices) {}
+
+    func deactivate() {}
+
+    func execute(input: String, context: ActionContext) async throws -> ActionResult {
+        ActionResult(success: true, message: "Saved")
     }
 }
 

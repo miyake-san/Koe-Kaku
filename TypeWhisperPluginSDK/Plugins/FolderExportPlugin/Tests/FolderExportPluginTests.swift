@@ -80,6 +80,178 @@ final class FolderExportPluginTests: XCTestCase {
         XCTAssertFalse(FolderExportSlug.make(words).hasSuffix("-"))
     }
 
+    // MARK: - Slug resolution from the text
+
+    func testSlugComesFromTheFrontmatterTitleFirst() {
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntype: Note\ntitle: \"Plan: Q4\"\n---\n\n# Other\nBody"), "plan-q4")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle: Unquoted Title\n---\n# Other"), "unquoted-title")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle: 'It''s here'\n---\nBody"), "it-s-here")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle: \"Say \\\"hi\\\"\"\n---\nBody"), "say-hi")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle: Hello World # draft\n---\nBody"), "hello-world")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\r\ntitle: Crlf Note\r\n---\r\n\r\nBody"), "crlf-note")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "\n\n---\ntitle: After blank lines\n---\nBody"), "after-blank-lines")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle: ../../etc/passwd\n---\nBody"), "etc-passwd")
+    }
+
+    func testSlugFallsThroughWhenFrontmatterHasNoUsableTitle() {
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntype: Note\n---\n\n# Heading Wins\n"), "heading-wins")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle:\ntype: Note\n---\n# Empty Title Value"), "empty-title-value")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle: |\n  folded\n---\n# Block Scalar Skipped"), "block-scalar-skipped")
+        // A YAML comment inside the block is not a heading.
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\n# a yaml comment\ntype: Note\n---\nSome body words here"), "some-body-words-here")
+        // Two Markdown rules around plain text are not frontmatter.
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\nHello there\n---\nrest of the text"), "hello-there-rest-of-the-text")
+        // A block that never closes is not frontmatter either.
+        XCTAssertEqual(FolderExportSlug.resolve(from: "---\ntitle: Open block\nand then words"), "title-open-block-and-then-words")
+    }
+
+    func testSlugPrefersLevelOneThenAnyHeadingThenTheFirstWords() {
+        XCTAssertEqual(FolderExportSlug.resolve(from: "## Intro\n\n# Real Title\nBody"), "real-title")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "Intro line\n\n### Third level\nBody"), "third-level")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "One two three four five six\n\n```\n# not a title\n```"), "one-two-three-four-five-six")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "Remember to call the dentist tomorrow morning please"), "remember-to-call-the-dentist-tomorrow")
+        // List markers and rules do not use up the six words.
+        XCTAssertEqual(FolderExportSlug.resolve(from: "- one\n- two\n- three\n- four\n- five\n- six\n- seven"), "one-two-three-four-five-six")
+    }
+
+    func testSlugFallsBackToTheFallbackTitleThenNote() {
+        XCTAssertEqual(FolderExportSlug.resolve(from: "🎉🎉", fallbackTitle: "Dictation 2026"), "dictation-2026")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "# 🎉\n\n!!!", fallbackTitle: "Dictation 2026"), "dictation-2026")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "!!! ???"), "note")
+        XCTAssertEqual(FolderExportSlug.resolve(from: ""), "note")
+        XCTAssertEqual(FolderExportSlug.resolve(from: " \n\t "), "note")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "🎉🎉", fallbackTitle: "🎉"), "note")
+    }
+
+    func testSlugResolutionKeepsLettersOfEveryScriptAndCapsLongTitles() {
+        XCTAssertEqual(FolderExportSlug.resolve(from: "# Café"), "cafe")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "# 週次ミーティング"), "週次ミーティング")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "# Привет, мир"), "привет-мир")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "今日は会議で決まったことをまとめます"), "今日は会議で決まったことをまとめます")
+
+        let longTitle = FolderExportSlug.resolve(from: "# " + String(repeating: "a", count: 200))
+        XCTAssertEqual(longTitle.utf8.count, FolderExportSlug.maxBytes)
+
+        // Text written without spaces is one "word"; it is still capped.
+        let unspaced = FolderExportSlug.resolve(from: String(repeating: "語", count: 200))
+        XCTAssertFalse(unspaced.isEmpty)
+        XCTAssertLessThanOrEqual(unspaced.decomposedStringWithCanonicalMapping.utf8.count, FolderExportSlug.maxBytes)
+    }
+
+    func testSlugNeverContainsPathCharacters() {
+        for text in ["# ../../etc/passwd", "---\ntitle: a/b\\c:d\n---\nx", "/Users/me/.ssh/id_rsa is a path", "~/Library/x"] {
+            let slug = FolderExportSlug.resolve(from: text)
+            XCTAssertFalse(slug.contains("/") || slug.contains("\\") || slug.contains(".") || slug.contains(":"), "slug: \(slug)")
+            XCTAssertFalse(slug.hasPrefix("-") || slug.hasSuffix("-"), "slug: \(slug)")
+        }
+    }
+
+    // MARK: Outer code fence
+
+    func testAnOuterMarkdownFenceDoesNotNameTheFile() {
+        // A real answer that was named "markdown-type-concept-title-export-notes". Its frontmatter
+        // never closes, so the words come from the text; what matters is that `markdown` is gone.
+        let wrapped = "```markdown\n---\n\ntype: Concept\ntitle: Export Notes Test\n\nbody:\n  - x\n\n```\n"
+        XCTAssertEqual(FolderExportSlug.resolve(from: wrapped), "type-concept-title-export-notes-test")
+
+        XCTAssertEqual(FolderExportSlug.resolve(from: "```markdown\n# Real Title\n\nBody\n```"), "real-title")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "```md\nOne two three four five six seven\n```"), "one-two-three-four-five-six")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "```\nPlain wrapped words here\n```"), "plain-wrapped-words-here")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "~~~markdown\n# Tilde Title\n~~~"), "tilde-title")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "\n\n  ```Markdown\n# Indented Title\n```\n\n"), "indented-title")
+    }
+
+    func testAFencedDocumentWithFrontmatterIsNamedAfterItsTitle() {
+        let wrapped = "```markdown\n---\ntype: Concept\ntitle: Export Notes Test\n---\n\n# Heading\n```"
+        XCTAssertEqual(FolderExportSlug.resolve(from: wrapped), "export-notes-test")
+
+        let naming = FolderExportTemplate.naming(
+            text: wrapped,
+            context: context(),
+            filenameTemplate: "{{DATE}}-{{SLUG}} {{TITLE}}",
+            fallbackTitleTemplate: "{{APP}} {{TIME}}"
+        )
+        XCTAssertEqual(naming.title, "Export Notes Test")
+        XCTAssertEqual(naming.fileBase, "2026-12-19-export-notes-test Export Notes Test")
+    }
+
+    func testATruncatedAnswerWithAnOpeningFenceIsStillNamedWithoutIt() {
+        XCTAssertEqual(FolderExportSlug.resolve(from: "```markdown\n# Cut Off\n\nSome text"), "cut-off")
+        XCTAssertEqual(FolderExportSlug.resolve(from: "```markdown\nOne two three"), "one-two-three")
+    }
+
+    func testOtherFencesAreKeptAsCodeAndNeverUnwrapped() {
+        // A language other than markdown marks real code: its comment is not a heading.
+        XCTAssertEqual(FolderExportSlug.resolve(from: "```python\n# a comment\nprint(1)\n```"), "python-a-comment-print-1")
+        // A fence that does not start the text is untouched.
+        XCTAssertEqual(FolderExportSlug.resolve(from: "Intro words first\n```\n# in code\n```"), "intro-words-first-in-code")
+        XCTAssertEqual(FolderExportFence.unwrappingOuter("plain text"), "plain text")
+        XCTAssertEqual(FolderExportFence.unwrappingOuter("```python\nx\n```"), "```python\nx\n```")
+        // A shorter closing fence does not close a longer opening one, so that opening fence
+        // is never closed: it is dropped like a truncated answer and the stray line stays.
+        XCTAssertEqual(FolderExportFence.unwrappingOuter("````markdown\nx\n```"), "x\n```")
+    }
+
+    func testAFenceThatClosesBeforeTheEndIsACodeBlockWithTextAfterIt() {
+        // The block closes mid-text: dropping only its opening line would leave a closing fence
+        // that swallows the heading after it.
+        let text = "```\nfoo\n```\n\n# Real Title\n"
+        XCTAssertEqual(FolderExportFence.unwrappingOuter(text), text)
+        XCTAssertEqual(FolderExportSlug.resolve(from: text), "real-title")
+
+        let naming = FolderExportTemplate.naming(
+            text: text,
+            context: context(),
+            filenameTemplate: "{{SLUG}} {{TITLE}}",
+            fallbackTitleTemplate: "{{APP}} {{TIME}}"
+        )
+        XCTAssertEqual(naming.title, "Real Title")
+    }
+
+    func testAMarkdownWrapperFollowedByARemarkIsStillUnwrapped() {
+        let answer = "```markdown\n# My Title\n\nBody text.\n```\n\nHope this helps"
+        XCTAssertEqual(FolderExportFence.unwrappingOuter(answer), "# My Title\n\nBody text.\n\nHope this helps")
+        XCTAssertEqual(FolderExportSlug.resolve(from: answer), "my-title")
+
+        let naming = FolderExportTemplate.naming(
+            text: answer,
+            context: context(),
+            filenameTemplate: "{{SLUG}} {{TITLE}}",
+            fallbackTitleTemplate: "{{APP}} {{TIME}}"
+        )
+        XCTAssertEqual(naming.title, "My Title")
+
+        // Only the `markdown` label makes the early close a wrapper: a bare fence stays a code
+        // block with prose after it.
+        let bare = "```\nfoo\n```\n\nHope this helps"
+        XCTAssertEqual(FolderExportFence.unwrappingOuter(bare), bare)
+        // Without a closing fence there is nothing to separate the remark from.
+        XCTAssertEqual(FolderExportFence.unwrappingOuter("```md\n# Cut\n\nHope this helps"), "# Cut\n\nHope this helps")
+    }
+
+    func testAByteOrderMarkBeforeTheOuterFenceIsIgnored() {
+        XCTAssertEqual(FolderExportSlug.resolve(from: "\u{FEFF}```markdown\n# Bom Title\n```"), "bom-title")
+        XCTAssertEqual(FolderExportFence.unwrappingOuter("\u{FEFF}```md\nx\n```"), "x")
+        // Without a wrapper the text is returned as it came, mark included.
+        XCTAssertEqual(FolderExportFence.unwrappingOuter("\u{FEFF}plain"), "\u{FEFF}plain")
+    }
+
+    func testUnwrappingOnlyDropsTheWrapperLines() {
+        XCTAssertEqual(FolderExportFence.unwrappingOuter("```markdown\nline 1\n\nline 3\n```"), "line 1\n\nline 3")
+        // An inner, balanced fence survives.
+        XCTAssertEqual(
+            FolderExportFence.unwrappingOuter("````markdown\n```python\nx\n```\n````"),
+            "```python\nx\n```"
+        )
+        XCTAssertEqual(FolderExportFence.unwrappingOuter(""), "")
+    }
+
+    func testHeadingFinderStillTreatsOnlyLevelOneAsTheTitle() {
+        XCTAssertEqual(FolderExportTitle.firstHeading(in: "## Two\n### Three", levels: 2...6), "Two")
+        XCTAssertNil(FolderExportTitle.firstHeading(in: "####### seven hashes", levels: 1...6))
+        XCTAssertNil(FolderExportTitle.extract(from: "## Level two\nBody"))
+    }
+
     // MARK: - Template
 
     func testTemplateResolvesTokensCaseInsensitivelyInOnePass() {
@@ -112,6 +284,8 @@ final class FolderExportPluginTests: XCTestCase {
         XCTAssertEqual(withH1.title, "Café plan")
         XCTAssertEqual(withH1.fileBase, "2026-12-19-cafe-plan")
 
+        // Without a heading the title is still the fallback title (OKF `title`, `{{TITLE}}`),
+        // but the file name is read from the first words of the text.
         let withoutH1 = FolderExportTemplate.naming(
             text: "Just words",
             context: context(timestamp: Self.localNoon(year: 1970, month: 1, day: 1)),
@@ -119,7 +293,18 @@ final class FolderExportPluginTests: XCTestCase {
             fallbackTitleTemplate: "{{APP}} {{TIME}}"
         )
         XCTAssertTrue(withoutH1.title.hasPrefix("Notes "))
-        XCTAssertTrue(withoutH1.fileBase.hasPrefix("1970-01-01-notes-"))
+        XCTAssertEqual(withoutH1.fileBase, "1970-01-01-just-words")
+    }
+
+    func testNamingTakesTheTitleFromFrontmatterFirst() {
+        let naming = FolderExportTemplate.naming(
+            text: "---\ntype: Note\ntitle: \"Atomic notes\"\n---\n\n# A different heading\n",
+            context: context(),
+            filenameTemplate: "{{DATE}}-{{SLUG}} {{TITLE}}",
+            fallbackTitleTemplate: "{{APP}} {{TIME}}"
+        )
+        XCTAssertEqual(naming.title, "Atomic notes")
+        XCTAssertEqual(naming.fileBase, "2026-12-19-atomic-notes Atomic notes")
     }
 
     func testNamingFallsBackWhenTitleHasNoLettersOrTemplatesAreEmpty() {
@@ -507,13 +692,43 @@ final class FolderExportPluginTests: XCTestCase {
             "fallbackTitleTemplate": "Dictation from {{APP}}",
         ])
 
+        // Nothing in the text can name the file, so the fallback title does.
         let result = try await plugin.execute(
-            input: "No heading here.",
+            input: "🎉🎉",
             context: ActionContext(appName: "Slack")
         )
 
         XCTAssertTrue(result.success)
         XCTAssertEqual(try Self.visibleAndHiddenNames(in: folder), ["2026-12-19 Slack dictation-from-slack.md"])
+    }
+
+    func testATextWithoutHeadingIsNamedAfterItsFirstWords() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder)
+
+        let result = try await plugin.execute(
+            input: "Remember to call the dentist tomorrow morning.",
+            context: ActionContext(appName: "Slack")
+        )
+
+        XCTAssertTrue(result.success)
+        XCTAssertEqual(try Self.visibleAndHiddenNames(in: folder), ["2026-12-19-remember-to-call-the-dentist-tomorrow.md"])
+    }
+
+    func testAnAnswerInAnOuterFenceIsNamedWithoutItButWrittenAsItCame() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder)
+        let answer = "```markdown\n---\n\ntype: Concept\ntitle: Export Notes Test\n\n```\n"
+
+        let result = try await plugin.execute(input: answer, context: ActionContext())
+
+        XCTAssertTrue(result.success)
+        let names = try Self.visibleAndHiddenNames(in: folder)
+        XCTAssertEqual(names, ["2026-12-19-type-concept-title-export-notes-test.md"])
+        let written = try String(contentsOf: folder.appendingPathComponent(names[0]), encoding: .utf8)
+        XCTAssertEqual(written, answer)
     }
 
     func testTwoExecutionsNeverOverwriteEachOther() async throws {
@@ -597,9 +812,255 @@ final class FolderExportPluginTests: XCTestCase {
         XCTAssertEqual(reloaded.settings, FolderExportPlugin.Settings(
             folderPath: folder.path, filenameTemplate: "{{SLUG}}", fallbackTitleTemplate: "Memo", okfType: "Post"
         ))
-        let result = try await reloaded.execute(input: "No heading", context: ActionContext())
+        // Nothing in the text can name the file, so the saved fallback title does.
+        let result = try await reloaded.execute(input: "🎉", context: ActionContext())
         XCTAssertTrue(result.success)
         XCTAssertEqual(try Self.visibleAndHiddenNames(in: folder), ["memo.md"])
+    }
+
+    func testClipboardSettingPersistsThroughTheHost() throws {
+        let host = try PluginTestHostServices(defaults: [:])
+        let plugin = FolderExportPlugin()
+        plugin.activate(host: host)
+        XCTAssertFalse(plugin.settings.copyResultToClipboard)
+
+        plugin.setCopyResultToClipboard(true)
+        XCTAssertEqual(host.userDefault(forKey: "copyResultToClipboard") as? Bool, true)
+
+        let reloaded = FolderExportPlugin()
+        reloaded.activate(host: host)
+        XCTAssertTrue(reloaded.settings.copyResultToClipboard)
+
+        reloaded.setCopyResultToClipboard(false)
+        let again = FolderExportPlugin()
+        again.activate(host: host)
+        XCTAssertFalse(again.settings.copyResultToClipboard)
+    }
+
+    func testThePluginShipsExactlyOneDestinationBuiltFromItsSettings() throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder, defaults: [
+            "filenameTemplate": "{{SLUG}}",
+            "fallbackTitleTemplate": "Memo",
+            "okfType": "Post",
+        ])
+
+        XCTAssertEqual(plugin.settings.destinations, [
+            FolderExportDestination(
+                id: FolderExportDestination.defaultId,
+                folderPath: folder.path,
+                filenameTemplate: "{{SLUG}}",
+                fallbackTitleTemplate: "Memo",
+                okfType: "Post"
+            ),
+        ])
+        // No extra action is registered for destinations: the Workflow picker shows two actions.
+        XCTAssertEqual(plugin.additionalActionPlugins.count, 1)
+    }
+
+    // MARK: - Verbatim text
+
+    private static let okfTemplateNote = """
+    ---
+    type: Concept
+    title: "Atomic notes"
+    generated:
+      by: "claude"
+    ---
+
+    # Atomic notes
+
+    One idea per note.
+
+    """
+
+    func testBothActionsWriteATextWithFrontmatterAsItIs() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder)
+        let context = ActionContext(appName: "Notes", url: "https://example.com", language: "en")
+
+        let viaOKF = try await okfAction(of: plugin).execute(input: Self.okfTemplateNote, context: context)
+        let viaMarkdown = try await plugin.execute(input: Self.okfTemplateNote, context: context)
+
+        XCTAssertTrue(viaOKF.success && viaMarkdown.success)
+        let first = folder.appendingPathComponent("2026-12-19-atomic-notes.md")
+        let second = folder.appendingPathComponent("2026-12-19-atomic-notes 2.md")
+        for file in [first, second] {
+            let written = try String(contentsOf: file, encoding: .utf8)
+            // Byte for byte: no second block, no added `generated` or `sources` keys.
+            XCTAssertEqual(written, Self.okfTemplateNote)
+            XCTAssertEqual(written.components(separatedBy: "type:").count - 1, 1)
+            XCTAssertFalse(written.contains("sources:"))
+        }
+    }
+
+    func testOKFActionAddsFrontmatterOnlyToTextThatHasNone() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder)
+
+        // Two horizontal rules are not frontmatter, so the note still gets a block.
+        let result = try await okfAction(of: plugin).execute(
+            input: "---\nHello there\n---\nrest of the text",
+            context: ActionContext(appName: "Notes", language: "en")
+        )
+
+        XCTAssertTrue(result.success)
+        let name = try XCTUnwrap(Self.visibleAndHiddenNames(in: folder).first)
+        let written = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+        XCTAssertTrue(written.hasPrefix("---\ntype: \"Note\"\n"), written)
+        XCTAssertTrue(written.contains("rest of the text"))
+    }
+
+    func testAnExistingFileWithTheNameOfTheNoteIsNeverChanged() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let existing = folder.appendingPathComponent("2026-12-19-x.md")
+        let original = Data("hand written\n".utf8)
+        try original.write(to: existing)
+        let plugin = try makePlugin(folder: folder)
+
+        let first = try await plugin.execute(input: "# X\n\nnew one", context: ActionContext())
+        let second = try await plugin.execute(input: "# X\n\nnew two", context: ActionContext())
+
+        XCTAssertTrue(first.success && second.success)
+        XCTAssertEqual(try Data(contentsOf: existing), original)
+        XCTAssertEqual(
+            try Self.visibleAndHiddenNames(in: folder),
+            ["2026-12-19-x 2.md", "2026-12-19-x 3.md", "2026-12-19-x.md"]
+        )
+    }
+
+    // MARK: - Clipboard
+
+    func testClipboardIsOffByDefault() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder)
+        let spy = PasteboardSpy()
+        plugin.setPasteboardWriter { spy.write($0) }
+
+        _ = try await plugin.execute(input: "# Hello", context: ActionContext())
+        _ = try await okfAction(of: plugin).execute(input: "# Hello again", context: ActionContext())
+
+        XCTAssertFalse(plugin.settings.copyResultToClipboard)
+        XCTAssertEqual(spy.texts, [])
+    }
+
+    func testClipboardCopiesTheExactTextAfterASuccessfulSave() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder, defaults: ["copyResultToClipboard": true])
+        let spy = PasteboardSpy()
+        plugin.setPasteboardWriter { spy.write($0) }
+
+        // Outer whitespace and Markdown stay as the workflow produced them.
+        let text = "\n# Hello\n\n  indented line  \n\n"
+        let markdown = try await plugin.execute(input: text, context: ActionContext())
+        let okf = try await okfAction(of: plugin).execute(input: text, context: ActionContext())
+
+        XCTAssertTrue(markdown.success && okf.success)
+        XCTAssertNil(markdown.url)
+        XCTAssertNil(okf.url, "the host would copy a URL as a link over the text")
+        // The OKF action copies the text, not the note with the frontmatter it added.
+        XCTAssertEqual(spy.texts, [text, text])
+    }
+
+    func testClipboardIsCopiedOnlyAfterTheFileExists() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder, defaults: ["copyResultToClipboard": true])
+        let observed = PasteboardSpy()
+        plugin.setPasteboardWriter { text in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            observed.write("\(names.filter { !$0.hasPrefix(".") }.count) file(s) when copying \(text)")
+        }
+
+        _ = try await plugin.execute(input: "# Order", context: ActionContext())
+
+        XCTAssertEqual(observed.texts, ["1 file(s) when copying # Order"])
+    }
+
+    func testACancelledDictationKeepsItsFileButNeverReplacesTheClipboard() async throws {
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plugin = try makePlugin(folder: folder, defaults: ["copyResultToClipboard": true])
+        let spy = PasteboardSpy()
+        plugin.setPasteboardWriter { spy.write($0) }
+
+        // The stream ends when its reader is cancelled, so the action starts in a task that is
+        // already cancelled however the scheduler orders things. The write cannot be cancelled.
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        let task = Task { () -> ActionResult in
+            for await _ in stream {}
+            return try await plugin.execute(input: "# Cancelled", context: ActionContext())
+        }
+        task.cancel()
+        let result = try await task.value
+        continuation.finish()
+
+        XCTAssertTrue(result.success)
+        XCTAssertEqual(try Self.visibleAndHiddenNames(in: folder), ["2026-12-19-cancelled.md"])
+        XCTAssertEqual(spy.texts, [])
+    }
+
+    func testAFailedSaveNeverTouchesTheClipboard() async throws {
+        let spy = PasteboardSpy()
+
+        // No folder chosen.
+        let unconfigured = try makePlugin(folder: nil, defaults: ["copyResultToClipboard": true])
+        unconfigured.setPasteboardWriter { spy.write($0) }
+        let notConfigured = try await unconfigured.execute(input: "# Hello", context: ActionContext())
+        XCTAssertFalse(notConfigured.success)
+
+        // The chosen folder is gone.
+        let gone = try Self.makeTemporaryDirectory()
+        let missing = try makePlugin(folder: gone, defaults: ["copyResultToClipboard": true])
+        missing.setPasteboardWriter { spy.write($0) }
+        try FileManager.default.removeItem(at: gone)
+        let folderMissing = try await missing.execute(input: "# Hello", context: ActionContext())
+        XCTAssertFalse(folderMissing.success)
+
+        // Nothing to save.
+        let folder = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let blank = try makePlugin(folder: folder, defaults: ["copyResultToClipboard": true])
+        blank.setPasteboardWriter { spy.write($0) }
+        let noText = try await blank.execute(input: "  \n ", context: ActionContext())
+        XCTAssertFalse(noText.success)
+
+        XCTAssertEqual(spy.texts, [])
+    }
+
+    func testAFolderThatCannotBeWrittenToNeverTouchesTheClipboard() async throws {
+        try XCTSkipIf(geteuid() == 0, "root can write to a read-only folder")
+        let folder = try Self.makeTemporaryDirectory()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let plugin = try makePlugin(folder: folder, defaults: ["copyResultToClipboard": true])
+        let spy = PasteboardSpy()
+        plugin.setPasteboardWriter { spy.write($0) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+
+        let result = try await plugin.execute(input: "# Hello", context: ActionContext())
+
+        XCTAssertFalse(result.success)
+        XCTAssertEqual(spy.texts, [])
+        XCTAssertEqual(try Self.visibleAndHiddenNames(in: folder), [])
+    }
+
+    // MARK: - Action id contract
+
+    func testActionIdsMatchTheLiteralsTheHostStoresInWorkflows() {
+        // Saved Workflows keep these strings in `targetActionPluginId`, and the host's
+        // `KoeKakuFolderExport.actionIds` lists the same literals. Change them in both or neither.
+        XCTAssertEqual(FolderExportPlugin.markdownActionId, "folder-export-save-markdown")
+        XCTAssertEqual(FolderExportPlugin.okfActionId, "folder-export-save-okf")
+        XCTAssertEqual(FolderExportPlugin.pluginId, "com.koekaku.folder-export")
     }
 
     // MARK: - Settings copy and localization
@@ -609,6 +1070,21 @@ final class FolderExportPluginTests: XCTestCase {
         XCTAssertTrue(instruction.contains("# Title"))
         // The shape the instruction asks for is what the plugin reads as the title.
         XCTAssertEqual(FolderExportTitle.extract(from: "# Reply to Ana\n\nThanks."), "Reply to Ana")
+    }
+
+    func testPassThroughInstructionKeepsTheDictationAsItIs() throws {
+        // The English text is pinned through its catalog key, so the test holds in any locale
+        // (the instruction itself resolves to the user's language at run time).
+        let data = try Data(contentsOf: Self.pluginRoot.appendingPathComponent("Localizable.xcstrings"))
+        let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let strings = try XCTUnwrap(catalog["strings"] as? [String: [String: Any]])
+        XCTAssertNotNil(strings["Return the text unchanged. Do not add, remove or reword anything."])
+
+        let instruction = FolderExportWorkflowInstruction.passThroughText
+        XCTAssertFalse(instruction.isEmpty)
+        XCTAssertNotEqual(instruction, FolderExportWorkflowInstruction.text)
+        // The file name then comes from the first words of the dictation, not from a heading.
+        XCTAssertEqual(FolderExportSlug.resolve(from: "Call the dentist tomorrow morning"), "call-the-dentist-tomorrow-morning")
     }
 
     func testStringCatalogCoversTheStringsTheUserSees() throws {
@@ -623,7 +1099,12 @@ final class FolderExportPluginTests: XCTestCase {
             "There is no text to save.",
             "Saved %@",
             "The note could not be saved (%@).",
+            "Also copy the result to the clipboard",
+            "After a note is saved, its text is also copied to the clipboard. If saving fails, the clipboard is not changed.",
+            "To save a dictation without rewriting it, use this Instruction instead. The file is named after the frontmatter title or the # Title line of the text if it has one, and after its first words otherwise.",
+            "The title is the frontmatter title or the first level-1 heading (# Title) of the text; without one, the fallback title is used. {{SLUG}} comes from the frontmatter title, else the first heading, else the first words of the text, in lowercase letters, digits and dashes. A name that already exists gets a number.",
             FolderExportWorkflowInstruction.text,
+            FolderExportWorkflowInstruction.passThroughText,
         ]
         for key in keys {
             let localizations = try XCTUnwrap(
@@ -709,6 +1190,24 @@ final class FolderExportPluginTests: XCTestCase {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
+    }
+}
+
+/// Records what the plugin would put on the clipboard, so tests never touch the real one.
+private final class PasteboardSpy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    var texts: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    func write(_ text: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        recorded.append(text)
     }
 }
 

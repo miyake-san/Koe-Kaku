@@ -2289,6 +2289,24 @@ private struct WorkflowEditorPage: View {
             .font(.caption)
             .foregroundStyle(.secondary)
 
+            if draft.targetActionPluginId == nil,
+               let exportAction = KoeKakuFolderExport.firstAvailable(in: sortedActionPlugins) {
+                let exportActionName = exportAction.actionName
+                Text(
+                    localizedAppText(
+                        "Choose “\(exportActionName)” to save the result as a Markdown file instead of inserting it.",
+                        de: "Wähle „\(exportActionName)“, um das Ergebnis als Markdown-Datei zu speichern, statt es einzufügen.",
+                        ja: "「\(exportActionName)」を選ぶと、結果を挿入せずにMarkdownファイルとして保存します。",
+                        zh: "选择“\(exportActionName)”会将结果保存为 Markdown 文件，而不是插入文本。",
+                        es: "Elige «\(exportActionName)» para guardar el resultado como archivo Markdown en lugar de insertarlo.",
+                        ru: "Выберите «\(exportActionName)», чтобы сохранить результат в файл Markdown, а не вставлять его."
+                    )
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
             if selectedActionTargetIsUnavailable {
                 Text(
                     localizedAppText(
