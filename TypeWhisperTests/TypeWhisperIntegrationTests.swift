@@ -14286,6 +14286,342 @@ final class TypeWhisperIntegrationTests: XCTestCase {
         XCTAssertEqual(announcements.messages.last, "Ready to send")
     }
 
+    // MARK: - Koe-Kaku writing template workflow with the Folder Export action
+
+    /// Holds an action open until the test releases it. Unlike an `AsyncStream`, waiting here does
+    /// not end when the waiting task is cancelled, as a file write on a slow synced folder would not.
+    private final class ExportGate: @unchecked Sendable {
+        private let lock = NSLock()
+        nonisolated(unsafe) private var isReleased = false
+        nonisolated(unsafe) private var waiter: CheckedContinuation<Void, Never>?
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let resumeNow = lock.withLock { () -> Bool in
+                    if isReleased { return true }
+                    waiter = continuation
+                    return false
+                }
+                if resumeNow { continuation.resume() }
+            }
+        }
+
+        func release() {
+            let pending = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                isReleased = true
+                defer { waiter = nil }
+                return waiter
+            }
+            pending?.resume()
+        }
+    }
+
+    /// Stands in for Folder Export's "Save to Folder" action, which lives in a separate bundle. It
+    /// keeps what it received and can fail, or wait until the test lets it finish.
+    @objc(KoeKakuScriptedExportActionPlugin)
+    private final class ScriptedExportActionPlugin: NSObject, ActionPlugin, @unchecked Sendable {
+        static let pluginId = "com.koekaku.tests.scripted-export"
+        static let pluginName = "Scripted Export"
+
+        private let lock = NSLock()
+        nonisolated(unsafe) private var _inputs: [String] = []
+        nonisolated(unsafe) private var _lastContext: ActionContext?
+        let actionName = "Save to Folder"
+        let actionId = KoeKakuFolderExport.markdownActionId
+        let actionIcon = "folder"
+        private let failureMessage: String?
+        private let gate: ExportGate?
+        private let onStarted: (@Sendable () -> Void)?
+
+        var inputs: [String] { lock.withLock { _inputs } }
+        var lastContext: ActionContext? { lock.withLock { _lastContext } }
+
+        required override init() {
+            failureMessage = nil
+            gate = nil
+            onStarted = nil
+            super.init()
+        }
+
+        init(
+            failureMessage: String? = nil,
+            gate: ExportGate? = nil,
+            onStarted: (@Sendable () -> Void)? = nil
+        ) {
+            self.failureMessage = failureMessage
+            self.gate = gate
+            self.onStarted = onStarted
+            super.init()
+        }
+
+        func activate(host: HostServices) {}
+        func deactivate() {}
+
+        func execute(input: String, context: ActionContext) async throws -> ActionResult {
+            lock.withLock {
+                _inputs.append(input)
+                _lastContext = context
+            }
+            onStarted?()
+            await gate?.wait()
+            if let failureMessage {
+                return ActionResult(success: false, message: failureMessage)
+            }
+            return ActionResult(success: true, message: "Saved note.md")
+        }
+    }
+
+    private static let exportTemplateNote = "---\ntype: Concept\ntitle: \"Atomic notes\"\n---\n\n# Atomic notes\n\nOne idea per note.\n"
+    private static let exportSpokenText = "please remember that an atomic note holds exactly one idea"
+
+    private final class PasteCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        nonisolated(unsafe) private var count = 0
+        var value: Int { lock.withLock { count } }
+        func increment() { lock.withLock { count += 1 } }
+    }
+
+    /// A dictation context with the OKF starter card saved as a workflow for Notes, its Action
+    /// Target set to the export action, and the model replaced by `templateNote`.
+    @MainActor
+    private static func makeTemplateExportContext(
+        appSupportDirectory: URL,
+        exportAction: ScriptedExportActionPlugin,
+        pasteboard: NSPasteboard,
+        pasteCounter: PasteCounter,
+        promptSentToModel: OSAllocatedUnfairLock<String?>? = nil,
+        recoveryStore: DictationRecoveryAudioStore? = nil
+    ) -> DictationContext {
+        let templateNote = exportTemplateNote
+        let context = makeDictationContext(
+            appSupportDirectory: appSupportDirectory,
+            audioRecordingRecoveryAudioStore: recoveryStore ?? DictationRecoveryAudioStore(),
+            workflowTextProcessingService: WorkflowTextProcessingService(
+                promptProcessor: { prompt, _, _, _, _ in
+                    promptSentToModel?.withLock { $0 = prompt }
+                    return templateNote
+                },
+                appleTranslator: nil
+            )
+        )
+        PluginManager.shared.loadedPlugins.append(LoadedPlugin(
+            manifest: PluginManifest(
+                id: ScriptedExportActionPlugin.pluginId,
+                name: ScriptedExportActionPlugin.pluginName,
+                version: "1.0.0",
+                principalClass: "KoeKakuScriptedExportActionPlugin"
+            ),
+            instance: exportAction,
+            bundle: Bundle.main,
+            sourceURL: appSupportDirectory,
+            isEnabled: true
+        ))
+
+        // The shape the Workflow editor saves for the OKF starter card plus an export target.
+        var draft = WorkflowDraft(template: .custom)
+        draft.applyWritingTemplate(.okfAtomicNote)
+        draft.targetActionPluginId = KoeKakuFolderExport.markdownActionId
+        _ = context.workflowService.addWorkflow(
+            name: draft.resolvedName,
+            template: draft.template,
+            trigger: .app("com.apple.Notes"),
+            behavior: draft.resolvedBehavior(),
+            output: draft.resolvedOutput()
+        )
+
+        context.textInsertionService.pasteboardProvider = { pasteboard }
+        context.textInsertionService.captureActiveAppOverride = { ("Notes", "com.apple.Notes", nil) }
+        context.textInsertionService.accessibilityGrantedOverride = true
+        context.textInsertionService.selectedTextOverride = { nil }
+        context.textInsertionService.focusedTextElementOverride = { nil }
+        context.textInsertionService.pasteSimulatorOverride = { pasteCounter.increment() }
+        context.audioRecordingService.hasMicrophonePermissionOverride = true
+        context.audioRecordingService.inputAvailabilityOverride = { _ in true }
+        context.audioRecordingService.startRecordingOverride = {}
+        context.audioRecordingService.stopRecordingOverride = { _ in
+            Array(repeating: 0.25, count: Int(AudioRecordingService.targetSampleRate))
+        }
+        return context
+    }
+
+    @MainActor
+    func testTemplateWorkflowDictationHandsTheModelResultToTheFolderExportActionAndInsertsNothing() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        let pasteboard = NSPasteboard.withUniqueName()
+        var dictationContext: DictationContext?
+        defer {
+            pasteboard.releaseGlobally()
+            MockTranscriptionPlugin.reset()
+            dictationContext = nil
+            TestSupport.remove(appSupportDirectory)
+        }
+
+        MockTranscriptionPlugin.reset()
+        MockTranscriptionPlugin.setResponseText(Self.exportSpokenText)
+        let exportAction = ScriptedExportActionPlugin()
+        let pasteCounter = PasteCounter()
+        let promptSentToModel = OSAllocatedUnfairLock<String?>(initialState: nil)
+        dictationContext = Self.makeTemplateExportContext(
+            appSupportDirectory: appSupportDirectory,
+            exportAction: exportAction,
+            pasteboard: pasteboard,
+            pasteCounter: pasteCounter,
+            promptSentToModel: promptSentToModel
+        )
+        let context = try XCTUnwrap(dictationContext)
+
+        let sessionID = context.dictationViewModel.apiStartRecording()
+        await context.dictationViewModel.testingWaitForRecordingStart()
+        XCTAssertEqual(context.dictationViewModel.activeRuleName, KoeKakuWritingTemplate.okfAtomicNote.name)
+        _ = context.dictationViewModel.apiStopRecording()
+        await Self.waitForDictationSessionToFinish(context.dictationViewModel, id: sessionID)
+
+        let session = try XCTUnwrap(context.dictationViewModel.apiDictationSession(id: sessionID))
+        XCTAssertEqual(session.status, .completed)
+        XCTAssertEqual(session.transcription?.rawText, Self.exportSpokenText)
+        // The action gets the template's result, not the transcript, and knows where it came from.
+        XCTAssertEqual(exportAction.inputs, [Self.exportTemplateNote])
+        XCTAssertEqual(exportAction.lastContext?.bundleIdentifier, "com.apple.Notes")
+        XCTAssertEqual(exportAction.lastContext?.originalText, Self.exportSpokenText)
+        // Nothing is typed or pasted into Notes while a target is set.
+        XCTAssertEqual(pasteCounter.value, 0)
+        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertEqual(context.dictationViewModel.actionFeedbackMessage, "Saved note.md")
+        // The model got the template's prompt and was told to return only the note.
+        let prompt = try XCTUnwrap(promptSentToModel.withLock { $0 })
+        XCTAssertTrue(prompt.contains(KoeKakuWritingTemplate.okfAtomicNote.instruction.trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertTrue(prompt.contains("Return only the transformed text result without commentary."))
+    }
+
+    @MainActor
+    func testFailedFolderExportSurfacesTheErrorAndKeepsTheTextAndRecoveryAudio() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        let recoveryStore = DictationRecoveryAudioStore(
+            directory: appSupportDirectory.appendingPathComponent("dictation-recovery", isDirectory: true),
+            retentionPolicy: .never
+        )
+        let pasteboard = NSPasteboard.withUniqueName()
+        var dictationContext: DictationContext?
+        defer {
+            pasteboard.releaseGlobally()
+            MockTranscriptionPlugin.reset()
+            dictationContext = nil
+            TestSupport.remove(appSupportDirectory)
+        }
+
+        MockTranscriptionPlugin.reset()
+        MockTranscriptionPlugin.setResponseText(Self.exportSpokenText)
+        let failure = "The export folder no longer exists. Choose a folder again."
+        let exportAction = ScriptedExportActionPlugin(failureMessage: failure)
+        let pasteCounter = PasteCounter()
+        dictationContext = Self.makeTemplateExportContext(
+            appSupportDirectory: appSupportDirectory,
+            exportAction: exportAction,
+            pasteboard: pasteboard,
+            pasteCounter: pasteCounter,
+            recoveryStore: recoveryStore
+        )
+        let context = try XCTUnwrap(dictationContext)
+
+        let sessionID = context.dictationViewModel.apiStartRecording()
+        await context.dictationViewModel.testingWaitForRecordingStart()
+        recoveryStore.append(Array(repeating: Float(0.25), count: Int(AudioRecordingService.targetSampleRate)))
+        _ = context.dictationViewModel.apiStopRecording()
+        await Self.waitForDictationSessionToFinish(context.dictationViewModel, id: sessionID)
+
+        // The failure reaches the user.
+        let session = try XCTUnwrap(context.dictationViewModel.apiDictationSession(id: sessionID))
+        XCTAssertEqual(session.status, .failed)
+        XCTAssertEqual(session.error, failure)
+        XCTAssertTrue(context.dictationViewModel.actionFeedbackIsError)
+        XCTAssertTrue(context.dictationViewModel.actionFeedbackMessage?.hasPrefix(failure) == true)
+        XCTAssertEqual(exportAction.inputs, [Self.exportTemplateNote])
+
+        // The dictation is not lost: the text is in the recent transcriptions, ready to copy or
+        // insert, and the recording is kept for a retry.
+        let recent = try XCTUnwrap(
+            context.recentTranscriptionStore.latestEntry(historyRecords: context.historyService.recentRecords)
+        )
+        // The store keeps the text without its outer whitespace; the action got it unchanged above.
+        XCTAssertEqual(recent.finalText, Self.exportTemplateNote.trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertTrue(context.dictationViewModel.canCopyLastTranscription)
+        XCTAssertEqual(recoveryStore.recoveryURLs.count, 1)
+
+        // A failed export never falls back to typing the text into the app.
+        XCTAssertEqual(pasteCounter.value, 0)
+        XCTAssertNil(pasteboard.string(forType: .string))
+    }
+
+    /// A dictation is cancelled while its export is still writing, and a new one starts. The
+    /// export cannot be interrupted, so it finishes into a session that no longer exists.
+    @MainActor
+    func testALateFolderExportCompletionDoesNotDisturbADictationStartedAfterACancel() async throws {
+        let appSupportDirectory = try TestSupport.makeTemporaryDirectory()
+        let pasteboard = NSPasteboard.withUniqueName()
+        let gate = ExportGate()
+        var dictationContext: DictationContext?
+        defer {
+            gate.release()
+            EventBus.shared?.emissionObserverForTesting = nil
+            pasteboard.releaseGlobally()
+            MockTranscriptionPlugin.reset()
+            dictationContext = nil
+            TestSupport.remove(appSupportDirectory)
+        }
+
+        MockTranscriptionPlugin.reset()
+        MockTranscriptionPlugin.setResponseText(Self.exportSpokenText)
+        let actionStarted = expectation(description: "Export action started")
+        let exportAction = ScriptedExportActionPlugin(gate: gate, onStarted: { actionStarted.fulfill() })
+        dictationContext = Self.makeTemplateExportContext(
+            appSupportDirectory: appSupportDirectory,
+            exportAction: exportAction,
+            pasteboard: pasteboard,
+            pasteCounter: PasteCounter()
+        )
+        let context = try XCTUnwrap(dictationContext)
+        let viewModel = context.dictationViewModel
+        viewModel.cancellationBehavior = .instant
+
+        let firstSession = viewModel.apiStartRecording()
+        await viewModel.testingWaitForRecordingStart()
+        _ = viewModel.apiStopRecording()
+        await fulfillment(of: [actionStarted], timeout: 5)
+        XCTAssertEqual(viewModel.state, .processing)
+
+        viewModel.handleCancelHotkey()
+        XCTAssertEqual(viewModel.state, .idle)
+
+        let secondSession = viewModel.apiStartRecording()
+        await viewModel.testingWaitForRecordingStart()
+        XCTAssertEqual(viewModel.state, .recording)
+        XCTAssertNotEqual(firstSession, secondSession)
+
+        let actionCompleted = expectation(description: "Late export finished")
+        EventBus.shared.emissionObserverForTesting = { event in
+            if case .actionCompleted = event { actionCompleted.fulfill() }
+        }
+        gate.release()
+        await fulfillment(of: [actionCompleted], timeout: 5)
+        // No suspension point separates the action's return from the state change in the view
+        // model, and `.actionCompleted` is emitted inside that same main-actor run, so the state
+        // is final once the expectation resumes this test.
+
+        // Finding from #3, tracked in #13 and not fixed here (the plan keeps core changes out of
+        // #3). After `executeActionPlugin` returns, `DictationViewModel` neither checks
+        // `Task.isCancelled` nor that the session is still the active one, so a cancelled
+        // dictation's late completion sets `state = .inserting` and shows its banner while a newer
+        // recording is running. It also records the cancelled text in the history, and the reset it
+        // schedules can later drop the newer session to idle; those two are not asserted here. The
+        // two assertions below state the safe behavior and fail today. Once the view model guards
+        // that completion, this expected failure is reported as unexpected: delete the line then.
+        XCTExpectFailure(
+            "Known core issue: a cancelled dictation's late action completion overwrites the state and banner of the newer recording."
+        )
+        XCTAssertEqual(viewModel.state, .recording, "the late completion changed the new recording's state")
+        XCTAssertNil(viewModel.actionFeedbackMessage, "the old export's banner appeared over the new recording")
+    }
+
     @MainActor
     func testDictationDirectInsertionDoesNotAddTrailingSpace() async throws {
         let appSupportDirectory = try TestSupport.makeTemporaryDirectory()

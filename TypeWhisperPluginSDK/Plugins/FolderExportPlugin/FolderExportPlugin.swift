@@ -36,6 +36,22 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
         var filenameTemplate = FolderExportTemplate.defaultFilenameTemplate
         var fallbackTitleTemplate = FolderExportTemplate.defaultFallbackTitleTemplate
         var okfType = FolderExportDocument.defaultOKFType
+        /// Copies the text to the clipboard after a note was saved. Off unless the user opts in.
+        var copyResultToClipboard = false
+
+        /// Where the actions can write. The plugin ships one destination, built from the settings
+        /// above, so saved settings and the folder bookmark keep working. Both actions take their
+        /// folder and naming rules from a destination, so more named destinations can be added
+        /// later without changing how an export runs.
+        var destinations: [FolderExportDestination] {
+            [FolderExportDestination(
+                id: FolderExportDestination.defaultId,
+                folderPath: folderPath,
+                filenameTemplate: filenameTemplate,
+                fallbackTitleTemplate: fallbackTitleTemplate,
+                okfType: okfType
+            )]
+        }
     }
 
     private struct State {
@@ -47,6 +63,15 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
         var folderURL: URL?
         #endif
         var now: @Sendable () -> Date = { Date() }
+        var pasteboardWriter: @Sendable (String) async -> Void = FolderExportPlugin.writeToGeneralPasteboard
+    }
+
+    /// The default clipboard writer. AppKit's pasteboard belongs to the main actor.
+    @Sendable private static func writeToGeneralPasteboard(_ text: String) async {
+        await MainActor.run {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
     }
 
     private static let logger = Logger(subsystem: "com.koekaku.folder-export", category: "FolderExport")
@@ -87,6 +112,11 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
         state.withLock { $0.now = now }
     }
 
+    /// Replaces the clipboard writer; tests only.
+    func setPasteboardWriter(_ writer: @escaping @Sendable (String) async -> Void) {
+        state.withLock { $0.pasteboardWriter = writer }
+    }
+
     var isConfigured: Bool {
         #if APPSTORE
         state.withLock { $0.folderURL != nil }
@@ -105,6 +135,7 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
         loaded.filenameTemplate = host.userDefault(forKey: "filenameTemplate") as? String ?? loaded.filenameTemplate
         loaded.fallbackTitleTemplate = host.userDefault(forKey: "fallbackTitleTemplate") as? String ?? loaded.fallbackTitleTemplate
         loaded.okfType = host.userDefault(forKey: "okfType") as? String ?? loaded.okfType
+        loaded.copyResultToClipboard = host.userDefault(forKey: "copyResultToClipboard") as? Bool ?? false
         let result = loaded
         state.withLock { $0.settings = result }
 
@@ -126,6 +157,11 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
     func setOKFType(_ value: String) {
         state.withLock { $0.settings.okfType = value }
         host?.setUserDefault(value, forKey: "okfType")
+    }
+
+    func setCopyResultToClipboard(_ value: Bool) {
+        state.withLock { $0.settings.copyResultToClipboard = value }
+        host?.setUserDefault(value, forKey: "copyResultToClipboard")
     }
 
     /// Remembers the folder the user picked. The App Store edition stores a security-scoped
@@ -204,8 +240,8 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
         guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return ActionResult(success: false, message: String(localized: "There is no text to save.", bundle: pluginModuleBundle))
         }
-        let (settings, now) = state.withLock { ($0.settings, $0.now()) }
-        guard let folder = resolvedFolder(for: settings) else {
+        let (settings, now, pasteboardWriter) = state.withLock { ($0.settings, $0.now(), $0.pasteboardWriter) }
+        guard let destination = settings.destinations.first, let folder = resolvedFolder(for: destination) else {
             return ActionResult(success: false, message: String(localized: "No export folder configured", bundle: pluginModuleBundle))
         }
         let release = beginFolderAccess()
@@ -220,8 +256,8 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
         let naming = FolderExportTemplate.naming(
             text: input,
             context: noteContext,
-            filenameTemplate: settings.filenameTemplate,
-            fallbackTitleTemplate: settings.fallbackTitleTemplate
+            filenameTemplate: destination.filenameTemplate,
+            fallbackTitleTemplate: destination.fallbackTitleTemplate
         )
         let document: String
         switch format {
@@ -231,7 +267,7 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
             document = FolderExportDocument.okf(
                 body: input,
                 title: naming.title,
-                type: settings.okfType,
+                type: destination.okfType,
                 language: context.language,
                 appName: context.appName,
                 url: context.url,
@@ -247,6 +283,14 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
             let created = try await Task.detached(priority: .userInitiated) {
                 try FolderExportWriter.createExclusively(base: base, contents: data, in: folder)
             }.value
+            // Only after the file exists, so a failed save never replaces the clipboard. The
+            // text is the action's input, not the file: an OKF note's frontmatter is not
+            // something to paste. No `url` is set, because the host copies a URL as a link.
+            // The write itself is not cancellable, so a dictation cancelled meanwhile still
+            // has its file; it must not replace what the user copied after cancelling.
+            if settings.copyResultToClipboard, !Task.isCancelled {
+                await pasteboardWriter(input)
+            }
             return ActionResult(
                 success: true,
                 message: String(format: String(localized: "Saved %@", bundle: pluginModuleBundle), created.lastPathComponent)
@@ -257,11 +301,11 @@ final class FolderExportPlugin: NSObject, ActionPlugin, AdditionalActionPluginsP
         }
     }
 
-    private func resolvedFolder(for settings: Settings) -> URL? {
+    private func resolvedFolder(for destination: FolderExportDestination) -> URL? {
         #if APPSTORE
         state.withLock { $0.folderURL }
         #else
-        settings.folderPath.isEmpty ? nil : URL(fileURLWithPath: settings.folderPath, isDirectory: true)
+        destination.folderPath.isEmpty ? nil : URL(fileURLWithPath: destination.folderPath, isDirectory: true)
         #endif
     }
 
@@ -340,12 +384,94 @@ enum FolderExportError: LocalizedError, Equatable {
     }
 }
 
+// MARK: - Destination
+
+/// A folder plus the naming rules used to write into it.
+struct FolderExportDestination: Sendable, Equatable {
+    static let defaultId = "default"
+
+    var id: String
+    var folderPath: String
+    var filenameTemplate: String
+    var fallbackTitleTemplate: String
+    var okfType: String
+}
+
+// MARK: - Frontmatter
+
+enum FolderExportFrontmatter {
+    struct Block {
+        /// The lines between the two `---` fences.
+        let fields: [Substring]
+        /// Everything after the closing fence.
+        let body: String
+    }
+
+    /// Splits a leading `---` block off the text (LF or CRLF). A block counts only when it is
+    /// closed and holds at least one `key:` line, so a Markdown rule at the top of a text is not
+    /// mistaken for frontmatter.
+    static func parse(_ text: String) -> Block? {
+        let trimmed = text.drop(while: { $0.isWhitespace || $0 == "\u{FEFF}" })
+        let lines = trimmed.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+        guard let first = lines.first, first.trimmingCharacters(in: .whitespaces) == "---" else { return nil }
+        guard let end = lines.indices.dropFirst().first(where: {
+            let line = lines[$0].trimmingCharacters(in: .whitespaces)
+            return line == "---" || line == "..."
+        }) else { return nil }
+
+        let fields = Array(lines[1..<end])
+        guard fields.contains(where: { $0.range(of: #"^[A-Za-z_][A-Za-z0-9_.-]*[ \t]*:"#, options: .regularExpression) != nil }) else {
+            return nil
+        }
+        return Block(fields: fields, body: lines[(end + 1)...].joined(separator: "\n"))
+    }
+
+    /// The top-level `title:` value, without quotes. Nil when absent, empty, or a block scalar.
+    static func title(in fields: [Substring]) -> String? {
+        guard let line = fields.first(where: { $0.hasPrefix("title:") }) else { return nil }
+        var value = line.dropFirst("title:".count).trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, !value.hasPrefix("|"), !value.hasPrefix(">") else { return nil }
+
+        if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") {
+            // The plugin writes JSON strings, which are valid double-quoted YAML scalars.
+            if let data = value.data(using: .utf8),
+               let decoded = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? String {
+                value = decoded
+            } else {
+                value = String(value.dropFirst().dropLast())
+            }
+        } else if value.count >= 2, value.hasPrefix("'"), value.hasSuffix("'") {
+            value = String(value.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
+        } else if let comment = value.range(of: #"\s+#.*$"#, options: .regularExpression) {
+            value = String(value[..<comment.lowerBound])
+        }
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
 // MARK: - Title
 
 enum FolderExportTitle {
     /// The first level-1 ATX heading (`# Title`) of the text, ignoring fenced code blocks.
     /// Returns nil when there is none or it is empty.
     static func extract(from text: String) -> String? {
+        firstHeading(in: text, levels: 1...1)
+    }
+
+    /// The first six words of the text that hold a letter or digit, so list markers and rules
+    /// do not use up the count. Capped in characters for scripts written without spaces.
+    static func firstWords(in text: String, count: Int = 6, maxCharacters: Int = 60) -> String? {
+        let words = text
+            .split(whereSeparator: { $0.isWhitespace })
+            .filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+            .prefix(count)
+        guard !words.isEmpty else { return nil }
+        return String(words.joined(separator: " ").prefix(maxCharacters))
+    }
+
+    /// The first ATX heading whose level is in `levels`, ignoring fenced code blocks.
+    static func firstHeading(in text: String, levels: ClosedRange<Int>) -> String? {
         var fence: Character?
         var fenceLength = 0
         for rawLine in text.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }) {
@@ -373,8 +499,8 @@ enum FolderExportTitle {
             guard indent <= 3, body.hasPrefix("#") else { continue }
 
             let hashes = body.prefix(while: { $0 == "#" }).count
-            guard hashes == 1 else { continue }
-            let rest = body.dropFirst()
+            guard hashes <= 6, levels.contains(hashes) else { continue }
+            let rest = body.dropFirst(hashes)
             // `#Title` without a space is not a heading; a bare `#` is an empty one.
             guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { continue }
 
@@ -389,11 +515,95 @@ enum FolderExportTitle {
     }
 }
 
+// MARK: - Outer code fence
+
+/// Models sometimes wrap a whole answer in a ```` ```markdown ```` fence although they were told
+/// not to. The file keeps the text as it came, but the fence must not name it: without this, the
+/// info string `markdown` became the first word of the slug.
+enum FolderExportFence {
+    /// Info strings of a fence that wraps a Markdown document. Any other language (`python`, `json`)
+    /// marks real code, so that block keeps being read as code.
+    private static let wrapperInfoStrings: Set<String> = ["", "markdown", "md"]
+
+    /// The text without a fence that wraps all of it, for naming only. An opening fence that is
+    /// never closed (a truncated answer) is dropped as well. A ```` ```markdown ```` fence that
+    /// closes before the end is the wrapper followed by a remark, which is kept. A bare fence that
+    /// closes before the end is an ordinary code block with prose after it, so the text stays as
+    /// it is. A leading byte order mark is ignored when looking for the fence.
+    static func unwrappingOuter(_ text: String) -> String {
+        let readable = text.first == "\u{FEFF}" ? String(text.dropFirst()) : text
+        var lines = readable.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+            .map(Substring.init)
+        guard let first = lines.firstIndex(where: { !isBlank($0) }),
+              let opening = fence(in: lines[first]),
+              wrapperInfoStrings.contains(opening.info.lowercased()) else { return text }
+
+        func closes(_ line: Substring) -> Bool {
+            guard let closing = fence(in: line), closing.info.isEmpty else { return false }
+            return closing.marker == opening.marker && closing.length >= opening.length
+        }
+
+        var end = lines.endIndex
+        var trailing: [Substring] = []
+        if let last = lines.lastIndex(where: { !isBlank($0) }), last > first, closes(lines[last]) {
+            end = last
+        } else if let early = lines[(first + 1)...].firstIndex(where: closes) {
+            // The fence closes before the end. Labelled `markdown`, it is the wrapper followed by
+            // a remark ("Hope this helps"), and the remark stays in the text. Bare, it is just a
+            // code block with prose after it.
+            guard !opening.info.isEmpty else { return text }
+            end = early
+            trailing = Array(lines[(early + 1)...])
+        }
+        lines = Array(lines[(first + 1)..<end]) + trailing
+        return lines.joined(separator: "\n")
+    }
+
+    private static func isBlank(_ line: Substring) -> Bool {
+        line.allSatisfy { $0 == " " || $0 == "\t" }
+    }
+
+    /// A fence line: up to three spaces of indent, then three or more backticks or tildes. The
+    /// info string of a backtick fence cannot hold a backtick.
+    private static func fence(in line: Substring) -> (marker: Character, length: Int, info: String)? {
+        let indent = line.prefix(while: { $0 == " " }).count
+        let body = line.dropFirst(indent)
+        guard indent <= 3, let marker = body.first, marker == "`" || marker == "~" else { return nil }
+        let length = body.prefix(while: { $0 == marker }).count
+        guard length >= 3 else { return nil }
+        let info = body.dropFirst(length).trimmingCharacters(in: .whitespaces)
+        if marker == "`", info.contains("`") { return nil }
+        return (marker, length, info)
+    }
+}
+
 // MARK: - Slug and file names
 
 enum FolderExportSlug {
     /// Most bytes (in the decomposed form macOS hands to the file system) of a slug.
     static let maxBytes = 120
+
+    /// The slug for a text, with no extra model call. The first of these that leaves a letter or
+    /// digit names it: the frontmatter `title:`, the first level-1 heading, the first heading of
+    /// any level, the first six words, the fallback title. Otherwise `note`. Headings and words
+    /// are read after the frontmatter, so a YAML comment is never taken for a heading.
+    static func resolve(from text: String, fallbackTitle: String = "") -> String {
+        let readable = FolderExportFence.unwrappingOuter(text)
+        let frontmatter = FolderExportFrontmatter.parse(readable)
+        let content = frontmatter?.body ?? readable
+        let candidates: [String?] = [
+            frontmatter.flatMap { FolderExportFrontmatter.title(in: $0.fields) },
+            FolderExportTitle.firstHeading(in: content, levels: 1...1),
+            FolderExportTitle.firstHeading(in: content, levels: 2...6),
+            FolderExportTitle.firstWords(in: content),
+            fallbackTitle,
+        ]
+        for case let candidate? in candidates {
+            let slug = make(candidate)
+            if !slug.isEmpty { return slug }
+        }
+        return FolderExportFilename.fallback
+    }
 
     /// Lowercase, Latin accents folded away, letters and digits of any script kept (CJK
     /// survives), everything else collapsed to `-`. Empty when nothing is left.
@@ -526,9 +736,9 @@ enum FolderExportTemplate {
         let fileBase: String
     }
 
-    /// Title and file name of a note. The title is the first H1 of the text, else the fallback
-    /// title template. `{{TITLE}}` and `{{SLUG}}` in the file name template come from it; a
-    /// title without letters or digits falls back to the slug of the fallback title.
+    /// Title and file name of a note. The title is the frontmatter `title:`, else the first H1 of
+    /// the text, else the fallback title template; `{{TITLE}}` is that title. `{{SLUG}}` follows
+    /// `FolderExportSlug.resolve`, which reads the text itself and uses the fallback title last.
     static func naming(
         text: String,
         context: FolderExportNoteContext,
@@ -544,11 +754,12 @@ enum FolderExportTemplate {
 
         let fallbackTitle = resolve(fallbackTemplate, context: context)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = FolderExportTitle.extract(from: text) ?? (fallbackTitle.isEmpty ? "Note" : fallbackTitle)
-
-        var slug = FolderExportSlug.make(title)
-        if slug.isEmpty { slug = FolderExportSlug.make(fallbackTitle) }
-        if slug.isEmpty { slug = FolderExportFilename.fallback }
+        let readable = FolderExportFence.unwrappingOuter(text)
+        let frontmatter = FolderExportFrontmatter.parse(readable)
+        let title = frontmatter.flatMap { FolderExportFrontmatter.title(in: $0.fields) }
+            ?? FolderExportTitle.extract(from: frontmatter?.body ?? readable)
+            ?? (fallbackTitle.isEmpty ? "Note" : fallbackTitle)
+        let slug = FolderExportSlug.resolve(from: text, fallbackTitle: fallbackTitle)
 
         let base = resolve(filename, context: context, title: title, slug: slug)
         return Naming(title: title, fileBase: FolderExportFilename.component(base))
@@ -569,6 +780,9 @@ enum FolderExportDocument {
     /// `generated.by` is required once `generated` is present. `sources[].resource` is
     /// required, so the list is left out when there is neither a URL nor an app. Never
     /// writes `verified`: nobody checked this text.
+    ///
+    /// A text that already starts with a frontmatter block, such as the OKF writing templates
+    /// produce, is written as it is: a second block would break the note.
     static func okf(
         body: String,
         title: String,
@@ -579,6 +793,8 @@ enum FolderExportDocument {
         producerVersion: String,
         now: Date
     ) -> String {
+        if FolderExportFrontmatter.parse(body) != nil { return markdown(body) }
+
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         formatter.timeZone = TimeZone(identifier: "UTC")
@@ -740,6 +956,15 @@ enum FolderExportWorkflowInstruction {
             bundle: pluginModuleBundle
         )
     }
+
+    /// For saving a dictation as it is. A Custom Workflow always runs its instruction through the
+    /// language model, so this is the closest to a no-rewrite export the host offers today.
+    static var passThroughText: String {
+        String(
+            localized: "Return the text unchanged. Do not add, remove or reword anything.",
+            bundle: pluginModuleBundle
+        )
+    }
 }
 
 private struct FolderExportSettingsView: View {
@@ -749,6 +974,7 @@ private struct FolderExportSettingsView: View {
     @State private var filenameTemplate = FolderExportTemplate.defaultFilenameTemplate
     @State private var fallbackTitleTemplate = FolderExportTemplate.defaultFallbackTitleTemplate
     @State private var okfType = FolderExportDocument.defaultOKFType
+    @State private var copyResultToClipboard = false
     @State private var selectionError: String?
     private let bundle = pluginModuleBundle
 
@@ -852,7 +1078,23 @@ private struct FolderExportSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
 
-                Text("The title is the first level-1 heading (# Title) of the text; without one, the fallback title is used. {{SLUG}} is the title in lowercase letters, digits and dashes. A name that already exists gets a number.", bundle: bundle)
+                Text("The title is the frontmatter title or the first level-1 heading (# Title) of the text; without one, the fallback title is used. {{SLUG}} comes from the frontmatter title, else the first heading, else the first words of the text, in lowercase letters, digits and dashes. A name that already exists gets a number.", bundle: bundle)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: $copyResultToClipboard) {
+                    Text("Also copy the result to the clipboard", bundle: bundle)
+                }
+                .onChange(of: copyResultToClipboard) { _, newValue in
+                    plugin.setCopyResultToClipboard(newValue)
+                }
+
+                Text("After a note is saved, its text is also copied to the clipboard. If saving fails, the clipboard is not changed.", bundle: bundle)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -906,6 +1148,27 @@ private struct FolderExportSettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+
+                Text("To save a dictation without rewriting it, use this Instruction instead. The file is named after the frontmatter title or the # Title line of the text if it has one, and after its first words otherwise.", bundle: bundle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+
+                let passThrough = FolderExportWorkflowInstruction.passThroughText
+                Text(passThrough)
+                    .font(.system(.caption, design: .monospaced))
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(NSColor.controlBackgroundColor))
+                    .cornerRadius(6)
+
+                Button(String(localized: "Copy Instruction", bundle: bundle)) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(passThrough, forType: .string)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
         .padding()
@@ -916,6 +1179,7 @@ private struct FolderExportSettingsView: View {
             filenameTemplate = settings.filenameTemplate
             fallbackTitleTemplate = settings.fallbackTitleTemplate
             okfType = settings.okfType
+            copyResultToClipboard = settings.copyResultToClipboard
         }
     }
 
